@@ -179,18 +179,19 @@ async function rateRutina(id, nota, coment, quiet) {
 }
 function repetirRutinaSheet(d) {
   const t = S.RUTINA.find((x) => x.id === d.task_id);
-  sheet(`<h2>🔁 Repetir, por favor</h2><span class="mu sm">${esc(t?.t)} · ${esc(d.nombre)} · ${S.horaIso(d.at)}</span>
-    <label class="lb" for="rt">¿Qué hay que corregir?</label><textarea id="rt" maxlength="200" placeholder="Ej. quedó agua en el piso"></textarea>
+  sheet(`<h2>🔁 Corregir</h2><span class="mu sm">${esc(t?.t)} · ${esc(d.nombre)} · ${S.horaIso(d.at)}</span>
+    <label class="lb" for="rt">¿Qué hay que corregir?</label><div class="chips">${MOTIVOS.map((m) => `<button class="chip" data-m="${esc(m)}">${esc(m)}</button>`).join("")}</div><textarea id="rt" maxlength="200" placeholder="Ej. quedó agua en el piso"></textarea>
     <span class="lb">¿A quién se lo pides?</span>
     <button class="btn honey block" data-a="mismo">Pedírselo a ${esc(d.nombre)}</button>
     <button class="btn lt block" data-a="todos">A quien esté en turno</button>
     <span class="mu xs">Tiene ${S.REP_MIN} minutos. Si se lo pides a ${esc(d.nombre)} y no la repite a tiempo, se abre a todo el turno. Cuenta como tarde aunque la corrijan.</span>
     <p class="err" id="re"></p><button class="btn lt block" data-a="no">Cancelar</button>`, (s, close) => {
     $("[data-a=no]", s).onclick = close;
+    $$("[data-m]", s).forEach((b) => (b.onclick = () => { const t = $("#rt", s); t.value = t.value ? t.value + ". " + b.dataset.m : b.dataset.m; }));
     const go = async (para, b) => {
       const txt = $("#rt", s).value.trim(); if (!txt) return ($("#re", s).textContent = "Escribe qué hay que corregir.");
       b.disabled = true;
-      try { const r = await api("rutina_repetir", { id: d.id, txt, para }); ponRegistro(r.registro); close(); toast("Se pidió repetir. Ya le avisamos."); renderMain(); if (st.panel.data) refreshPanel(true); if (st.tablero) refreshTablero(true); refreshHoy(true); }
+      try { const r = await api("rutina_repetir", { id: d.id, txt, para }); ponRegistro(r.registro); close(); toast("🔁 Se pidió corregir. Ya le avisamos."); renderMain(); if (st.panel.data) refreshPanel(true); if (st.tablero) refreshTablero(true); refreshHoy(true); }
       catch (e) { $("#re", s).textContent = e.message; b.disabled = false; }
     };
     $("[data-a=mismo]", s).onclick = (e) => go("mismo", e.currentTarget);
@@ -210,10 +211,10 @@ function galeriaEntrega(entId, startKey) {
       box.innerHTML = `<div style="display:grid;gap:10px">
         <div class="gv"><img alt="" src="${esc(url || "")}"><span class="cnt">${i + 1} / ${keys.length}</span>${i > 0 ? `<button class="nav prev" data-a="prev" aria-label="Anterior">${I.left}</button>` : ""}${i < keys.length - 1 ? `<button class="nav next" data-a="next" aria-label="Siguiente">${I.right}</button>` : ""}</div>
         <div><b style="font-size:16px">${esc(s.task.t)}</b>${s.multi ? `<div class="mu sm">${esc(s.label)}</div>` : ""}${S.participantes(e).length > 1 && S.autorFoto(e, s.key) ? `<div class="mu sm">📸 Foto de ${esc(S.autorFoto(e, s.key).nombre)}</div>` : ""}</div>
-        ${rep ? `<div class="repbox"><b>🔁 Repetir pedido</b><span class="sm">${esc(rep.txt)} — ${esc(rep.por)}</span></div>` : ""}
+        ${e.heredadas?.[s.key] ? `<span class="pill gr" style="justify-self:start">🔄 De la salida intermedia · ${S.horaIso(e.heredadas[s.key].at)}</span>` : ""}${rep ? `<div class="repbox"><b>🔁 Corrección pedida</b><span class="sm">${esc(rep.txt)} — ${esc(rep.por)}</span></div>` : ""}
         ${rateBtns(cal.n, "rn")}
         <textarea id="gc" maxlength="300" placeholder="Comentario de esta foto (opcional)">${esc(cal.c || "")}</textarea>
-        <div style="display:flex;gap:8px"><button class="btn lt" style="flex:1" data-a="savec">Guardar comentario</button>${e.turno === "apertura" && !rep ? `<button class="btn danger" data-a="rep">🔁 Repetir</button>` : ""}</div>
+        <div style="display:flex;gap:8px"><button class="btn lt" style="flex:1" data-a="savec">Guardar comentario</button>${!rep ? `<button class="btn danger" data-a="rep">🔁 Corregir</button>` : ""}</div>
         <span class="mu xs" style="text-align:center">${c.rated} de ${c.total} calificadas${c.nota ? " · General: " + S.notaTxt(c.nota) : ""}</span>
         <button class="btn block" data-a="close">Listo</button></div>`;
     };
@@ -231,8 +232,8 @@ function galeriaEntrega(entId, startKey) {
       if (a === "savec") save({ coment: $("#gc", box).value }, false).then(() => toast("Comentario guardado"));
       if (a === "close") { close(); renderMain(); }
       if (a === "rep") {
-        const txt = prompt2("¿Qué hay que corregir en esta foto?", async (t) => {
-          try { const r = await api("entrega_repetir", { id: entId, key: keys[i].key, txt: t }); ponEntrega(r.entrega); draw(); toast("Se pidió repetir. Ya le avisamos."); }
+        corregirSheet("¿Qué hay que corregir en esta foto?", async (t) => {
+          try { const r = await api("entrega_repetir", { id: entId, key: keys[i].key, txt: t }); ponEntrega(r.entrega); draw(); toast("🔁 Se pidió corregir. Ya le avisamos."); }
           catch (er) { toast(er.message); }
         });
       }
@@ -241,6 +242,15 @@ function galeriaEntrega(entId, startKey) {
     box.addEventListener("touchstart", (ev) => { if (ev.target.closest(".gv")) tx = ev.touches[0].clientX; }, { passive: true });
     box.addEventListener("touchend", (ev) => { if (tx == null) return; const dx = ev.changedTouches[0].clientX - tx; tx = null; if (Math.abs(dx) > 50) { if (dx < 0 && i < keys.length - 1) i++; else if (dx > 0 && i > 0) i--; draw(); } });
     draw();
+  });
+}
+const MOTIVOS = ["Sin fecha", "Se ve sucio", "Foto borrosa", "No se ve completo", "Falta acomodar"];
+function corregirSheet(title, onOk) {
+  sheet(`<h2>🔁 Corregir</h2><span class="mu sm">${esc(title)}</span><div class="chips">${MOTIVOS.map((m) => `<button class="chip" data-m="${esc(m)}">${esc(m)}</button>`).join("")}</div>
+    <textarea id="p2" maxlength="200" placeholder="Escribe qué hay que corregir"></textarea><span class="mu xs">Le llega el aviso a quien tomó la foto. La foto vuelve a quedar pendiente y hay que entregar de nuevo.</span><p class="err" id="p2e"></p><button class="btn danger block" data-a="ok">🔁 Pedir corrección</button><button class="btn lt block" data-a="no">Cancelar</button>`, (s, close) => {
+    $("[data-a=no]", s).onclick = close;
+    $$("[data-m]", s).forEach((b) => (b.onclick = () => { const t = $("#p2", s); t.value = t.value ? t.value + ". " + b.dataset.m : b.dataset.m; t.focus(); }));
+    $("[data-a=ok]", s).onclick = () => { const t = $("#p2", s).value.trim(); if (!t) return ($("#p2e", s).textContent = "Elige un motivo o escribe qué hay que corregir."); close(); onOk(t); };
   });
 }
 function prompt2(title, onOk, value = "") {
@@ -463,12 +473,16 @@ function setupSheet() {
 /* ---------- Encabezado y pestañas ---------- */
 /* Toman fotos: colaboradores con área y todos los supervisores. El administrador solo ve y califica. */
 const haceTareas = () => !!st.me?.emp && (!!st.me.emp.ver || !!st.me.emp.areas?.length);
+/* Entregas: también el administrador (id "admin") y los supervisores suben fotos y colaboran. */
+const yoId = () => st.me?.emp?.id || (st.me?.admin ? "admin" : null);
+const haceEntregas = () => !!st.me?.admin || haceTareas();
+const pedOn = () => st.hoy?.ped_on !== false && st.ped?.off !== true;
 function tabsFor() {
   const P = ["panel", "Panel", I.grid], R = ["rutina", "Rutina", I.list], E = ["entregas", "Entregas", I.moon], M = ["midia", "Mi día", I.cal], G = ["registros", "Registros", I.chart], Q = ["empleados", "Equipo", I.users];
-  const F = ["pedidos", "Pedidos", I.box];
-  if (st.me.admin) return [P, R, F, G, Q];
-  if (st.me.jefe) return [P, R, F, E, G];
-  return haceTareas() ? [R, F, E, M] : [R, E, M];
+  const F = pedOn() ? [["pedidos", "Pedidos", I.box]] : [];
+  if (st.me.admin) return [P, R, E, ...F, G, Q];
+  if (st.me.jefe) return [P, R, ...F, E, G];
+  return haceTareas() ? [R, ...F, E, M] : [R, E, M];
 }
 function renderTop(all, stats) {
   const top = $("#top"); if (!top) return;
@@ -494,6 +508,7 @@ function goTab(id, dir) {
   if (st.tab === "registros") refreshPanel(); else if (st.tab === "empleados") refreshEmps(); else if (st.tab !== "ajustes") refreshHoy(true);
   if (st.tab === "panel") refreshTablero(true);
   if (st.tab === "pedidos") refreshPed();
+  if (st.tab === "pedidos" && !pedOn()) { st.tab = tabsFor()[0][0]; }
   if (st.tab === "midia" || st.tab === "rutina" || st.tab === "panel") refreshAnimo();
   if (st.tab === "ajustes" && st.me.admin && !st.panel.data && !st.tablero) refreshTablero(true);
 }
@@ -533,6 +548,7 @@ function viewRutina(all, stats) {
   if (!st.hoy) return `<div class="empty"><div class="spin" style="margin:30px auto"></div>Cargando…</div>`;
   let h = heroHtml() + retrosCard() + inicioCard(st.hoy.inicio, true);
   if (st.me.jefe && haceTareas()) h += `<div class="pad" style="margin:-2px 0 10px"><button class="btn lt sm" data-a="midia">${I.cal} Mi día</button></div>`;
+  if (iniHoy() === S.RUT_OFF) return h;
   h += `<div class="seg" role="tablist" style="margin-top:4px"><button role="tab" data-rv="linea" aria-selected="${st.rutView === "linea"}">Línea de tiempo</button><button role="tab" data-rv="zona" aria-selected="${st.rutView === "zona"}">Por zona</button></div>`;
   h += st.rutView === "linea" ? viewLinea(all) : viewZonas(all);
   h += `<div class="pad" style="margin-top:16px;display:flex;gap:8px"><a class="btn lt sm" href="${esc(waLink(S.resumenRutina(today(), st.hoy.rutina, true, iniHoy())))}" target="_blank" rel="noopener">${I.wa} Resumen WhatsApp</a><button class="btn lt sm" data-copy="rutina">Copiar</button></div>`;
@@ -548,7 +564,7 @@ function viewZonas(all) {
   if (!offAll) {
     h += `<div class="sect"><h2>Ahora</h2>${urgent.length ? `<span class="pill bad">${urgent.length}</span>` : ""}</div>`;
     h += urgent.length
-      ? `<div class="now">${urgent.map((a) => { const ri = repInfo(a); return `<button class="nc ${a.state} pulse" data-rut="${a.idx}"><span class="k">${esc(a.text)}</span><b>${esc(a.r.t)}</b>${ri ? `<span class="xs" style="font-weight:700">${esc(ri)}</span>` : ""}<span class="go">${I.cam} ${a.rep ? "Repetir ahora" : "Tomar foto"}</span></button>`; }).join("")}</div>`
+      ? `<div class="now">${urgent.map((a) => { const ri = repInfo(a); return `<button class="nc ${a.state} pulse" data-rut="${a.idx}"><span class="k">${esc(a.text)}</span><b>${esc(a.r.t)}</b>${ri ? `<span class="xs" style="font-weight:700">${esc(ri)}</span>` : ""}<span class="go">${I.cam} ${a.rep ? "Corregir ahora" : "Tomar foto"}</span></button>`; }).join("")}</div>`
       : `<div class="allgood">${I.check}<span>Todo al día${next ? ` · siguiente: ${esc(next.r.t)}, ${S.fmtMin(next.next.H)}` : ""}</span></div>`;
   }
   h += S.ZONAS.map((z) => {
@@ -653,10 +669,36 @@ async function retrosSheet() {
 function inicioCard(ini, compact) {
   if (!ini) return "";
   const now = nowMin();
-  if (ini.m != null) return compact ? `<div class="inicio-ok">${I.play}<span>Rutina iniciada a las <b>${S.fmtMin(ini.m)}</b>${ini.por ? " · " + esc(ini.por === "Programada" ? "programada" : ini.por) : ""}</span></div>` : "";
+  if (ini.off) return `<section class="inicio off"><div class="ii">⏸️</div><div style="flex:1;min-width:0"><b>Hoy no hay rutina</b><span class="mu sm">${ini.motivo ? esc(ini.motivo) + " · " : ""}la desactivó ${esc(ini.por || "un supervisor")}. No se piden fotos, no hay avisos de atraso y nadie pierde puntos.</span></div>
+    ${st.me.jefe && compact ? `<button class="btn lt block" data-a="ruton">${I.play} Reactivar la rutina de hoy</button>` : ""}</section>`;
+  const offBtn = st.me.jefe && compact && now < S.CUT_MIN ? `<button class="link sm" data-a="rutoff" style="justify-self:start">⏸️ Hoy no hay rutina</button>` : "";
+  if (ini.m != null) return compact ? `<div class="inicio-ok">${I.play}<span>Rutina iniciada a las <b>${S.fmtMin(ini.m)}</b>${ini.por ? " · " + esc(ini.por === "Programada" ? "programada" : ini.por) : ""}</span></div>${offBtn ? `<div class="pad" style="margin:-4px 0 8px">${offBtn}</div>` : ""}` : "";
   if (now >= S.CUT_MIN) return "";
   return `<section class="inicio"><div class="ii">${I.play}</div><div style="flex:1;min-width:0"><b>La rutina aún no inicia</b><span class="mu sm">${ini.prog != null ? "Se inicia sola a las " + S.fmtMin(ini.prog) + "." : "Hoy no tiene hora programada."} Exterior sigue en su horario.</span></div>
-    ${st.me.jefe ? `<button class="btn honey block" data-a="iniciar">${I.play} Iniciar rutina ahora</button>` : `<span class="mu xs" style="width:100%">Si ya hay que empezar, avísale a tu supervisor.</span>`}</section>`;
+    ${st.me.jefe ? `<button class="btn honey block" data-a="iniciar">${I.play} Iniciar rutina ahora</button>${offBtn}` : `<span class="mu xs" style="width:100%">Si ya hay que empezar, avísale a tu supervisor.</span>`}</section>`;
+}
+function rutinaOffSheet() {
+  sheet(`<h2>⏸️ Hoy no hay rutina</h2><span class="mu sm">Solo por hoy: no se piden fotos de la rutina, no llegan avisos de atraso y nadie pierde puntos. Puedes reactivarla cuando quieras.</span>
+    <label class="lb" for="om">Motivo (opcional)</label><div class="chips">${["Inventario", "Fumigación", "Evento", "Mantenimiento"].map((m) => `<button class="chip" data-m="${m}">${m}</button>`).join("")}</div><input type="text" id="om" maxlength="120" placeholder="Ej. inventario">
+    <p class="err" id="oe"></p><button class="btn danger block" data-a="ok">⏸️ Desactivar la rutina de hoy</button><button class="btn lt block" data-a="no">Cancelar</button>`, (s, close) => {
+    $("[data-a=no]", s).onclick = close;
+    $$("[data-m]", s).forEach((b) => (b.onclick = () => ($("#om", s).value = b.dataset.m)));
+    $("[data-a=ok]", s).onclick = async (ev) => {
+      ev.currentTarget.disabled = true;
+      try { const r = await api("rutina_off", { motivo: $("#om", s).value }); ponInicio(r.inicio); close(); toast("⏸️ Listo: hoy no hay rutina. Le avisamos al equipo.", 4000); }
+      catch (er) { $("#oe", s).textContent = er.message; ev.currentTarget.disabled = false; }
+    };
+  });
+}
+async function rutinaOn() {
+  if (!(await confirmSheet("¿Reactivar la rutina de hoy?", "Vuelven a contar los horarios desde la hora de inicio y le avisamos al equipo.", "Reactivar"))) return;
+  try { const r = await api("rutina_on"); ponInicio(r.inicio); toast("▶️ Rutina reactivada."); } catch (e) { toast(e.message); }
+}
+function ponInicio(ini) {
+  if (st.hoy) st.hoy.inicio = ini;
+  if (st.panel.data && st.panel.data.fecha === st.panel.data.hoy) st.panel.data.inicio = ini;
+  if (st.tablero) st.tablero.inicio = ini;
+  renderMain(); refreshHoy(true); if (st.tablero) refreshTablero(true);
 }
 async function iniciarRutina() {
   if (!(await confirmSheet("¿Iniciar la rutina ahora?", "Los horarios empiezan a contar desde este momento y a todo el equipo le llega el aviso.", "Iniciar rutina"))) return;
@@ -673,7 +715,7 @@ const CORTO = { r1: "Baños clientes", r2: "Baños colab.", r3: "Botes", r4: "Vi
 const KLBL = { ok: "a tiempo", late: "tarde", rep: "por repetir", miss: "sin hacer", now: "toca ya", next: "pendiente" };
 function tcard(a) {
   const ri = repInfo(a), last = a.docs[a.docs.length - 1];
-  return `<button class="tcard ${a.state}" data-rut="${a.idx}"><span class="tz">${I[a.r.z]}</span><span class="tt"><b>${esc(a.r.t)}</b><span class="k">${esc(a.text)}</span>${ri ? `<span class="xs" style="font-weight:700">${esc(ri)}</span>` : last && !a.rep ? `<span class="mu xs">Último: ${esc(last.nombre)} ${S.horaIso(last.at)}</span>` : ""}</span><span class="go">${haceTareas() ? I.cam + `<span>${a.rep ? "Repetir" : "Foto"}</span>` : I.eye + "<span>Ver</span>"}</span></button>`;
+  return `<button class="tcard ${a.state}" data-rut="${a.idx}"><span class="tz">${I[a.r.z]}</span><span class="tt"><b>${esc(a.r.t)}</b><span class="k">${esc(a.text)}</span>${ri ? `<span class="xs" style="font-weight:700">${esc(ri)}</span>` : last && !a.rep ? `<span class="mu xs">Último: ${esc(last.nombre)} ${S.horaIso(last.at)}</span>` : ""}</span><span class="go">${haceTareas() ? I.cam + `<span>${a.rep ? "Corregir" : "Foto"}</span>` : I.eye + "<span>Ver</span>"}</span></button>`;
 }
 function viewLinea(all) {
   const now = nowMin(), ini = iniHoy();
@@ -746,7 +788,7 @@ function verRegistro(d) {
     ${d.anulado ? `<div class="repbox"><b>🔁 Repetir pedido por ${esc(d.rep_por)}</b><span class="sm">${esc(d.rep_txt)}</span></div>` : ""}
     <div data-vr>${rateBtns(d.nota, "vn")}</div>
     <textarea id="vc" maxlength="300" placeholder="Comentario (opcional)">${esc(d.coment || "")}</textarea>
-    <div style="display:flex;gap:8px"><button class="btn lt" style="flex:1" data-a="vc">Guardar comentario</button>${puedeRep ? `<button class="btn danger" data-a="vrep">🔁 Repetir</button>` : ""}${st.me.admin ? `<button class="btn danger" data-a="vdel" aria-label="Borrar registro">${I.trash}</button>` : ""}</div>
+    <div style="display:flex;gap:8px"><button class="btn lt" style="flex:1" data-a="vc">Guardar comentario</button>${puedeRep ? `<button class="btn danger" data-a="vrep">🔁 Corregir</button>` : ""}${st.me.admin ? `<button class="btn danger" data-a="vdel" aria-label="Borrar registro">${I.trash}</button>` : ""}</div>
     <button class="btn lt block" data-a="no">Cerrar</button>`, (s, close) => {
     $("[data-a=no]", s).onclick = close;
     $$("[data-vn]", s).forEach((b) => (b.onclick = async () => { const r = await rateRutina(d.id, +b.dataset.vn, $("#vc", s).value || undefined); if (r) { vibrate(20); close(); } }));
@@ -853,22 +895,23 @@ function ramaEntregas(T, j) {
   const ents = (turno, area) => T.entregas.filter((e) => e.turno === turno && e.area === area).sort((a, b) => (a.inicio < b.inicio ? 1 : -1))[0];
   const entCard = (turno, area) => {
     const e = ents(turno, area);
-    if (!S.tasksOf(turno, area).length) return rcard(COLS.n, S.TURNO_NAME[turno], "Lista por definir");
     if (!e) return rcard(COLS.n, S.TURNO_NAME[turno], "Sin iniciar");
     const c = S.califEntrega(e), n = S.countDone(e), tot = S.slots(area, turno).length, rp = S.pendRepetir(e);
     if (e.estado !== "entregado") return rcard(rp ? COLS.r : COLS.y, S.TURNO_NAME[turno], esc(quienes(e)) + " · " + (rp ? "repitiendo " + rp : "en curso " + n + "/" + tot), "", `data-pgal="${e.id}"`);
     const full = c.rated === c.total;
     return rcard(full ? COLS.g : COLS.y, S.TURNO_NAME[turno], esc(quienes(e)) + " · " + S.horaIso(e.fin), `<span class="pill ${full ? "ok" : "run"}">${full ? S.notaTxt(c.nota) : c.rated + "/" + c.total + " calificadas"}</span>`, `data-pgal="${e.id}"`);
   };
-    const ap = T.entregas.filter((e) => e.turno === "apertura").map((e) => S.minOf(e.inicio, j)).sort((a, b) => a - b)[0];
-    const ci = T.entregas.filter((e) => e.turno === "cierre").map((e) => S.minOf(e.inicio, j)).sort((a, b) => a - b)[0];
-    const [at, as] = ap != null ? hm(ap) : ["Apert.", ""], [ct, cs] = ci != null ? hm(ci) : hm(S.CUT_MIN);
     const tone = (t) => { const es = S.AREAS.map((a) => ents(t, a)).filter(Boolean); return !es.length ? "n" : es.every((e) => e.estado === "entregado" && S.califEntrega(e).rated === S.califEntrega(e).total) ? "g" : "y"; };
-    return rama([
-      { node: rnode(at, as, "it " + tone("apertura")), L: [entCard("apertura", "cocina")], R: [entCard("apertura", "salon")] },
-      ...(esHoy ? [{ node: rnode("Ahora", "", "it y", true), L: [], R: [] }] : []),
-      { node: rnode(ct, cs, "it " + tone("cierre")), L: [entCard("cierre", "cocina")], R: [entCard("cierre", "salon")] },
-    ], ["Cocina", "Salón"]);
+    const DEF = { apertura: 1050, intermedio: 1260, cierre: S.CUT_MIN };
+    const filas = S.TURNOS.filter((t) => S.AREAS.some((a) => S.tasksOf(t, a).length)).map((t) => {
+      const ini = T.entregas.filter((e) => e.turno === t).map((e) => S.minOf(e.fin || e.inicio, j)).sort((a, b) => a - b)[0];
+      const [ht, hs] = ini != null ? hm(ini) : [S.TURNO_CORTO[t], ""];
+      const m = ini != null ? ini : DEF[t];
+      const side = (a) => (S.tasksOf(t, a).length ? [entCard(t, a)] : []);
+      return { m, row: { node: rnode(ht, hs, "it " + tone(t)), L: side("cocina"), R: side("salon") } };
+    });
+    if (esHoy) filas.push({ m: now, row: { node: rnode("Ahora", "", "it y", true), L: [], R: [] } });
+    return rama(filas.sort((a, b) => a.m - b.m).map((x) => x.row), ["Cocina", "Salón"]);
 }
 function wirePanel(main) {
   $$("[data-acc]", main).forEach((b) => (b.onclick = (ev) => {
@@ -944,7 +987,7 @@ function salirSheet() {
     const mios = st.hoy.rutina.filter((d) => d.emp_id === me.id).length, racha = st.animo?.racha || 0;
     stats.push([mios, "registro" + (mios === 1 ? "" : "s"), "y"], [ok + late ? Math.round((ok / (ok + late)) * 100) + "%" : "—", "a tiempo", late ? "y" : "g"], [racha ? "🔥 " + racha : "—", "día" + (racha === 1 ? "" : "s") + " de racha", "y"]);
     all.filter((a) => a.rep && !a.rep.vencido).forEach((a) => { const d = a.docs[a.rep.ix]; if (!d.rep_para || d.rep_para === me.id) P("r", "🔁", "Repetir: " + a.r.t, (d.rep_por ? "Te lo pidió " + d.rep_por + " · " : "") + "vence " + S.fmtMin(a.rep.until)); });
-    st.hoy.entregas.filter((e) => e.emp_id === me.id && e.estado !== "entregado").forEach((e) => { const n = S.countDone(e), tot = S.slots(e.area, e.turno).length, rp = S.pendRepetir(e); P(rp ? "r" : "y", I.box, S.TURNO_NAME[e.turno] + " de " + S.AREA_NAME[e.area].toLowerCase() + (rp ? ": repetir " + rp + " foto" + (rp > 1 ? "s" : "") : " en " + n + "/" + tot), rp ? "Tu supervisor pidió repetir" : "Faltan " + (tot - n) + " foto" + (tot - n === 1 ? "" : "s") + " por tomar"); });
+    st.hoy.entregas.filter((e) => S.esParticipante(e, me.id) && e.estado !== "entregado").forEach((e) => { const n = S.countDone(e), tot = S.slots(e.area, e.turno).length, rp = S.pendRepetir(e); P(rp ? "r" : "y", I.box, S.TURNO_NAME[e.turno] + " de " + S.AREA_NAME[e.area].toLowerCase() + (rp ? ": repetir " + rp + " foto" + (rp > 1 ? "s" : "") : " en " + n + "/" + tot), rp ? "Tu supervisor pidió repetir" : "Faltan " + (tot - n) + " foto" + (tot - n === 1 ? "" : "s") + " por tomar"); });
     const atr = all.filter((a) => a.state === "red" && !a.rep).length;
     if (atr) P("r", I.alarm, atr + " tarea" + (atr > 1 ? "s" : "") + " atrasada" + (atr > 1 ? "s" : ""), "Avísale a quien sigue en turno");
   }
@@ -1081,16 +1124,17 @@ function wireSwipe(m) {
 
 /* ---------- Entregas ---------- */
 function viewEntregas() {
-  const emp = st.me.emp, list = st.hoy?.entregas || [];
-  const puede = (t, a) => emp.ver || (emp.turnos.includes(t) && emp.areas.includes(a));
+  const emp = st.me.emp, me = yoId(), list = st.hoy?.entregas || [];
+  const puede = (t, a) => S.tasksOf(t, a).length > 0 && (st.me.jefe || S.puedeTurno(emp, t, a));
   const areas = S.AREAS.filter((a) => S.TURNOS.some((t) => puede(t, a)));
   if (!areas.length) return `<div class="empty">No tienes entregas habilitadas. Avísale al encargado.</div>`;
-  const hr = S.mxDate(nowMs()).getUTCHours(), toca = hr >= 20 || hr < 6 ? "cierre" : hr < 13 ? "apertura" : null;
+  const hr = S.mxDate(nowMs()).getUTCHours(), toca = hr >= 20 || hr < 6 ? "cierre" : hr >= 14 && hr < 18 ? "apertura" : null;
   const turnoBtn = (t, a) => {
     if (!puede(t, a)) return "";
-    const has = S.tasksOf(t, a).length > 0, tot = S.slots(a, t).length;
-    const mine = list.filter((e) => e.area === a && e.turno === t && S.esParticipante(e, emp.id)).sort((x, y) => (x.inicio < y.inicio ? 1 : -1))[0];
-    const otro = list.filter((e) => e.area === a && e.turno === t && e.estado === "entregado" && !S.esParticipante(e, emp.id))[0];
+    const has = true, tot = S.slots(a, t).length;
+    const mine = list.filter((e) => e.area === a && e.turno === t && S.esParticipante(e, me)).sort((x, y) => (x.inicio < y.inicio ? 1 : -1))[0];
+    const otro = list.filter((e) => e.area === a && e.turno === t && e.estado === "entregado" && !S.esParticipante(e, me))[0];
+    const de = S.HEREDA[t] && list.filter((e) => e.area === a && e.turno === S.HEREDA[t] && e.estado === "entregado").sort((x, y) => (x.fin < y.fin ? 1 : -1))[0];
     const abierta = !mine && list.filter((e) => e.area === a && e.turno === t && e.estado === "en_curso").sort((x, y) => (x.inicio < y.inicio ? -1 : 1))[0];
     const n = mine ? S.countDone(mine) : 0, pct = tot ? Math.round((n / tot) * 100) : 0, c = mine ? S.califEntrega(mine) : null, rp = mine ? S.pendRepetir(mine) : 0;
     let est, cls, cta;
@@ -1099,16 +1143,17 @@ function viewEntregas() {
     else if (mine?.estado === "entregado") { est = "Entregado " + S.horaIso(mine.fin) + (c.nota ? " · " + S.notaTxt(c.nota) : ""); cls = "done"; cta = "Ver"; }
     else if (mine) { est = n + " de " + tot + " fotos"; cls = "run"; cta = "Continuar"; }
     else if (abierta) { const na = S.countDone(abierta); est = "En curso · la inició " + abierta.nombre + " · " + na + "/" + tot; cls = "join"; cta = "Colaborar"; }
+    else if (de && !otro) { const nh = S.slots(a, t).filter((sl) => de.fotos?.[sl.key]).length; est = "Empieza con " + nh + " fotos de la salida intermedia · faltan " + (tot - nh); cls = "new"; cta = "Empezar"; }
     else { est = otro ? "Ya la entregó " + otro.nombre : tot + " fotos"; cls = "new"; cta = "Empezar"; }
     return `<button class="tbtn ${cls}${toca === t && cls !== "done" && cls !== "off" ? " toca" : ""}" data-t="${t}" data-a="${a}" ${has ? "" : "disabled"}>
-      <span class="tri" style="--p:${cls === "done" ? 100 : cls === "join" ? Math.round((S.countDone(abierta) / (tot || 1)) * 100) : pct}"><span>${cls === "done" ? I.check : cls === "join" ? "🤝" : t === "cierre" ? I.moon : I.sun}</span></span>
+      <span class="tri" style="--p:${cls === "done" ? 100 : cls === "join" ? Math.round((S.countDone(abierta) / (tot || 1)) * 100) : pct}"><span>${cls === "done" ? I.check : cls === "join" ? "🤝" : t === "cierre" ? I.moon : t === "intermedio" ? I.alarm : I.sun}</span></span>
       <span class="ttx"><span class="tg">${S.TURNO_NAME[t]}</span><b>${esc(est)}</b>${cls === "run" ? `<span class="bar"><i style="width:${pct}%"></i></span>` : ""}${(cls === "run" || cls === "done") && mine && S.participantes(mine).length > 1 ? `<span class="tcol">👥 ${esc(S.nombresTxt(S.participantes(mine)))}</span>` : ""}</span>
       <span class="tcta">${cta}${has ? I.right : ""}</span></button>`;
   };
   return `<div class="sect"><h2>Entregas de hoy</h2>${toca ? `<span class="pill run">Toca ${S.TURNO_NAME[toca].toLowerCase()}</span>` : ""}</div>
     <div class="egrid">${areas.map((a, i) => `<section class="earea gl ${a}" style="animation-delay:${i * 90}ms"><span class="eorb" aria-hidden="true"></span>
       <div class="ehd"><span class="eic">${I[a]}</span><div><span class="tg">Área</span><b>${S.AREA_NAME[a]}</b></div></div>
-      <div class="ebtns">${S.TURNOS.slice().reverse().map((t) => turnoBtn(t, a)).join("")}</div></section>`).join("")}</div>
+      <div class="ebtns">${S.TURNOS.map((t) => turnoBtn(t, a)).join("")}</div></section>`).join("")}</div>
     <section class="etips gl" style="animation-delay:${areas.length * 90 + 60}ms"><b>${I.star} Para una entrega 🟢 Excelente</b>
       <div class="tip"><span>💡</span><span><b>Con buena luz</b>Prende la luz del área antes de tomar la foto.</span></div>
       <div class="tip"><span>🖼️</span><span><b>Que se vea completo</b>Aléjate un paso: la foto debe mostrar toda el área, no solo una parte.</span></div>
@@ -1118,7 +1163,9 @@ async function openEntrega(area, turno) {
   toast("Abriendo…", 8000);
   try {
     const r = await api("entrega_iniciar", { area, turno }); $("#toast").hidden = true; st.ent = r.entrega; st.entUrls = r.urls || {}; window.scrollTo(0, 0); renderMain();
-    if (r.entrega.emp_id !== st.me.emp.id && S.countDone(r.entrega) < S.slots(area, turno).length) toast("🤝 Te uniste a la entrega de " + r.entrega.nombre + ". Suban fotos los dos.", 4000);
+    const pp = S.participantes(r.entrega), nh = Object.keys(r.entrega.heredadas || {}).length;
+    if (pp[0] && pp[0].id !== yoId() && S.countDone(r.entrega) < S.slots(area, turno).length) toast("🤝 Te uniste a la entrega de " + pp[0].nombre + ". Suban fotos juntos.", 4000);
+    else if (nh && pp[0]?.id === yoId() && S.countDone(r.entrega) === nh) toast("🔄 Empiezas con " + nh + " fotos de la salida intermedia. Vuelve a tomar las que se hayan ensuciado.", 5000);
   }
   catch (e) { toast(e.message); }
 }
@@ -1128,21 +1175,43 @@ function viewChecklist() {
   let h = `<div class="backbar"><button class="ico" data-a="back" aria-label="Volver">${I.left}</button><div style="flex:1"><span class="mu xs" style="font-weight:800;letter-spacing:.1em;text-transform:uppercase">${S.TURNO_NAME[e.turno]}</span><h1 class="h">${S.AREA_NAME[e.area]}</h1></div><span class="pill ${n === tot ? "ok" : "run"}">${n}/${tot}</span></div>
     <div class="pad" style="margin-bottom:10px"><div class="bar"><i style="width:${(n / tot) * 100}%"></i></div><p class="mu xs" style="margin:6px 0 0">${locked ? "Entregado a las " + S.horaIso(e.fin) + (e.entrego_por && S.participantes(e).length > 1 ? " por " + esc(e.entrego_por) : "") : "Toca un recuadro para tomar la foto. Toca una foto para verla, cambiarla o eliminarla."}</p>
     ${colabChip(e, locked)}</div>`;
-  const reps = Object.entries(e.repetir || {});
-  if (reps.length) h += `<div class="repbox" style="margin:0 14px 10px"><b>🔁 Tu supervisor pidió repetir ${reps.length} foto${reps.length > 1 ? "s" : ""}</b>${reps.map(([k, v]) => { const s = ss.find((x) => x.key === k); return `<span class="sm">• ${esc(s ? s.task.t + (s.multi ? " · " + s.label : "") : k)}: ${esc(v.txt)} — ${esc(v.por)}</span>`; }).join("")}<span class="mu xs">Toma la foto de nuevo y vuelve a entregar.</span></div>`;
+  const reps = Object.entries(e.repetir || {}), nh = Object.keys(e.heredadas || {}).length;
+  if (nh && !locked) h += `<div class="banner info" style="margin:0 14px 10px">🔄<span><b>${nh} foto${nh > 1 ? "s" : ""} de la salida intermedia.</b> Si algo se volvió a ensuciar, toca la foto y tómala de nuevo.</span></div>`;
+  if (reps.length) h += `<div class="repbox" style="margin:0 14px 10px"><b>🔁 Tu supervisor pidió corregir ${reps.length} foto${reps.length > 1 ? "s" : ""}</b>${reps.map(([k, v]) => { const s = ss.find((x) => x.key === k); return `<span class="sm">• ${esc(s ? s.task.t + (s.multi ? " · " + s.label : "") : k)}: ${esc(v.txt)} — ${esc(v.por)}</span>`; }).join("")}<span class="mu xs">Toma la foto de nuevo y vuelve a entregar.</span></div>`;
   h += S.tasksOf(e.turno, e.area).map((t, ti) => {
-    const mine = ss.filter((s) => s.task.id === t.id), done = mine.every((s) => f[s.key]);
-    return `<section class="task ${done ? "done" : ""}"><h3><span class="n">${done ? "✓" : ti + 1}</span><span>${esc(t.t)}</span></h3>${t.n ? `<p class="note">${esc(t.n)}</p>` : ""}<div class="slots">${mine.map((s) => {
+    const mine = ss.filter((s) => s.task.id === t.id), done = mine.every((s) => S.hecha(e, s.key));
+    return `<section class="task ${done ? "done" : ""}"><h3><span class="n">${done ? "✓" : ti + 1}</span><span>${esc(t.t)}</span>${t.priv ? `<span class="lock" title="Privada">🔒</span>` : ""}</h3>${t.n ? `<p class="note">${esc(t.n)}</p>` : ""}<div class="slots">${mine.map((s) => {
       const p = f[s.key], url = p && st.entUrls[p];
       if (st.busy[s.key]) return `<div class="slot busy"><div class="spin"></div></div>`;
+      if (!p && S.omitida(e, s.key)) return `<button class="slot has omit" ${locked ? "disabled" : `data-unomit="${s.key}"`}><span class="add">➖<b>${esc(t.optNo || "No aplica")}</b>${locked ? "" : `<span class="xs">Toca para cambiar</span>`}</span></button>`;
+      if (!p && t.opt && !locked) return `<div class="slot opt"><b class="sm">${esc(t.opt)}</b><button class="btn honey sm" data-shot="${s.key}">${I.cam} Sí, tomar foto</button><button class="btn lt sm" data-omit="${s.key}">No</button></div>`;
       const rp = (e.repetir || {})[s.key];
-      if (p && rp) return `<button class="slot has rep" data-shot="${s.key}" aria-label="Repetir foto ${esc(s.multi ? s.label : t.t)}">${url ? `<img alt="" loading="lazy" src="${esc(url)}" style="opacity:.55">` : ""}<span class="rtag">🔁 Repetir</span><span class="cap">${esc(rp.txt)}</span></button>`;
-      const au = p && S.participantes(e).length > 1 ? S.autorFoto(e, s.key) : null, ajena = au && au.id !== st.me.emp?.id;
-      if (p) return `<button class="slot has${ajena ? " ajena" : ""}" data-view="${s.key}" aria-label="Ver foto ${esc(s.multi ? s.label : t.t)}">${url ? `<img alt="" loading="lazy" src="${esc(url)}">` : `<div class="spin"></div>`}<span class="ck">✓</span>${au ? `<span class="por">${esc(ajena ? primerNombre(au.nombre) : "Tú")}</span>` : ""}${s.multi ? `<span class="cap">${esc(s.label)}</span>` : ""}</button>`;
+      if (p && rp) return `<button class="slot has rep" data-shot="${s.key}" aria-label="Corregir foto ${esc(s.multi ? s.label : t.t)}">${url ? `<img alt="" loading="lazy" src="${esc(url)}" style="opacity:.55">` : ""}<span class="rtag">🔁 Corregir</span><span class="cap">${esc(rp.txt)}</span></button>`;
+      const her = e.heredadas?.[s.key], au = p && (S.participantes(e).length > 1 || her) ? S.autorFoto(e, s.key) : null, ajena = au && au.id !== yoId();
+      if (p) return `<button class="slot has${ajena ? " ajena" : ""}${her ? " her" : ""}" data-view="${s.key}" aria-label="Ver foto ${esc(s.multi ? s.label : t.t)}">${url ? `<img alt="" loading="lazy" src="${esc(url)}">` : t.priv ? `<span class="add">🔒<span class="xs">Privada</span></span>` : `<div class="spin"></div>`}<span class="ck">✓</span>${her ? `<span class="por">🔄 ${esc(primerNombre(au?.nombre || her.nombre))} ${S.horaIso(her.at)}</span>` : au ? `<span class="por">${esc(ajena ? primerNombre(au.nombre) : "Tú")}</span>` : ""}${s.multi ? `<span class="cap">${esc(s.label)}</span>` : ""}</button>`;
       return `<button class="slot" data-shot="${s.key}" ${locked ? "disabled" : ""}><span class="add">${I.cam}${esc(s.multi ? s.label : "Tomar foto")}</span></button>`;
-    }).join("")}</div></section>`;
+    }).join("")}</div>${t.conf ? casillaHtml(e, t, locked) : ""}</section>`;
   }).join("");
   return h + `<div aria-hidden="true" style="height:84px"></div>`;
+}
+function casillaHtml(e, t, locked) {
+  const v = e.checks?.[t.id];
+  if (v && v.no) return `<div class="chk no"><span>⚠️ <b>${esc(t.confNo)}</b>${v.c ? " · " + esc(v.c) : ""}<span class="mu xs"> — ${esc(v.por || "")}</span></span>${locked ? "" : `<button class="link sm" data-chk="${t.id}" data-v="0">Cambiar</button>`}</div>`;
+  if (v) return `<div class="chk si"><span>☑️ <b>${esc(t.conf)}</b><span class="mu xs"> — ${esc(v.por || "")}</span></span>${locked ? "" : `<button class="link sm" data-chk="${t.id}" data-v="0">Quitar</button>`}</div>`;
+  if (locked) return "";
+  return `<div class="chk pend"><button class="btn lt sm" data-chk="${t.id}" data-v="1">☐ ${esc(t.conf)}</button>${t.confNo ? `<button class="btn danger sm" data-chk="${t.id}" data-v="no">${esc(t.confNo)}</button>` : ""}<span class="mu xs">Obligatorio para entregar.</span></div>`;
+}
+async function omitirFoto(key, on) {
+  const e = st.ent; st.busy[key] = true; renderMain();
+  try { const r = await api("entrega_omitir", { id: e.id, key, on }); st.ent = r.entrega; st.entUrls = { ...st.entUrls, ...(r.urls || {}) }; vibrate(20); }
+  catch (er) { toast(er.message); }
+  delete st.busy[key]; renderMain();
+}
+async function marcarCasilla(tid, v) {
+  const e = st.ent, t = S.casillas(e.area, e.turno).find((x) => x.id === tid);
+  const go = async (val) => { try { const r = await api("entrega_check", { id: e.id, tid, val }); st.ent = r.entrega; vibrate(20); renderMain(); if (val && val.no) toast("⚠️ Le avisamos a tu supervisor.", 4000); } catch (er) { toast(er.message); } };
+  if (v === "no") return prompt2("¿Qué diferencia hay? (" + t.t + ")", (c) => go({ no: true, c }));
+  go(v === "1" ? true : null);
 }
 function colabChip(e, locked) {
   const pp = S.participantes(e); if (pp.length < 2 && locked) return "";
@@ -1168,9 +1237,9 @@ setInterval(async () => {
 }, 3000);
 function stickyEntrega() {
   const e = st.ent; if (!e) return;
-  const tot = S.slots(e.area, e.turno).length, n = S.countDone(e), locked = e.estado === "entregado", rp = S.pendRepetir(e);
+  const tot = S.slots(e.area, e.turno).length, n = S.countDone(e), locked = e.estado === "entregado", rp = S.pendRepetir(e), cf = S.casillasFaltan(e);
   const d = document.createElement("div"); d.className = "stick";
-  d.innerHTML = `<div class="in">${locked ? `<span style="flex:1;font-weight:800">Turno entregado</span><button class="btn lt" data-a="wa">${I.wa} WhatsApp</button>` : `<span style="flex:1" class="sm"><b>${n}/${tot}</b> fotos${n < tot ? " · faltan " + (tot - n) : rp ? " · 🔁 repetir " + rp : " · ¡listo!"}</span><button class="btn honey" data-a="send" ${n < tot || rp ? "disabled" : ""}>Entregar turno</button>`}</div>`;
+  d.innerHTML = `<div class="in">${locked ? `<span style="flex:1;font-weight:800">Turno entregado</span><button class="btn lt" data-a="wa">${I.wa} WhatsApp</button>` : `<span style="flex:1" class="sm"><b>${n}/${tot}</b> fotos${n < tot ? " · faltan " + (tot - n) : rp ? " · 🔁 corregir " + rp : cf ? " · ☐ falta confirmar" : " · ¡listo!"}</span><button class="btn honey" data-a="send" ${n < tot || rp || cf ? "disabled" : ""}>Entregar turno</button>`}</div>`;
   document.body.appendChild(d);
   $("[data-a=send]", d) && ($("[data-a=send]", d).onclick = entregar);
   $("[data-a=wa]", d) && ($("[data-a=wa]", d).onclick = () => entregaDoneSheet(st.ent, false));
@@ -1186,8 +1255,8 @@ function shotEntrega(key) {
 }
 function viewEntregaPhoto(key) {
   const e = st.ent, s = S.slots(e.area, e.turno).find((x) => x.key === key), url = st.entUrls[e.fotos[key]];
-  const au = S.autorFoto(e, key), ajena = au && au.id !== st.me.emp?.id && !st.me.emp?.ver, locked = e.estado === "entregado" || ajena;
-  sheet(`${url ? `<img class="view" alt="" src="${esc(url)}">` : ""}<h2>${esc(s.task.t)}</h2>${s.multi ? `<span class="mu">${esc(s.label)}</span>` : ""}${au && S.participantes(e).length > 1 ? `<span class="mu sm">📸 Foto de ${esc(au.nombre)}</span>` : ""}
+  const her = e.heredadas?.[key], au = S.autorFoto(e, key), ajena = au && au.id !== yoId() && !st.me.jefe && !her, locked = e.estado === "entregado" || ajena;
+  sheet(`${url ? `<img class="view" alt="" src="${esc(url)}">` : s.task.priv ? `<div class="empty">🔒 Foto privada</div>` : ""}<h2>${esc(s.task.t)}</h2>${s.multi ? `<span class="mu">${esc(s.label)}</span>` : ""}${her ? `<span class="mu sm">🔄 De la salida intermedia · ${esc(au?.nombre || her.nombre)} · ${S.horaIso(her.at)}. Si ya no está así, cámbiala.</span>` : au && S.participantes(e).length > 1 ? `<span class="mu sm">📸 Foto de ${esc(au.nombre)}</span>` : ""}
     ${ajena && e.estado !== "entregado" ? `<span class="mu xs">Solo ${esc(primerNombre(au.nombre))} o un supervisor puede cambiar o borrar esta foto.</span>` : ""}
     ${locked ? `<button class="btn lt block" data-a="no">Cerrar</button>` : `<button class="btn honey block" data-a="chg">${I.cam} Cambiar foto</button><button class="btn danger block" data-a="del">${I.trash} Eliminar foto</button><button class="btn lt block" data-a="no">Cerrar</button>`}`, (sh, close) => {
     $("[data-a=no]", sh).onclick = close;
@@ -1209,12 +1278,12 @@ async function entregar() {
   catch (er) { toast(er.message); }
 }
 function entregaDoneSheet(e, fresh) {
-  const txt = S.resumenEntrega(e);
-  let t = fresh ? setTimeout(() => { close(); logout(); }, 30000) : null, close;
-  close = sheet(`${fresh ? `<div style="display:grid;justify-items:center;gap:6px;text-align:center"><div class="ckc" style="width:64px;height:64px;border-radius:50%;background:var(--ok);display:grid;place-items:center;color:var(--onc)">${I.check}</div><h2>Turno entregado</h2><span class="mu">Gracias, ${esc(primerNombre(st.me.emp?.nombre || e.nombre))}${S.participantes(e).length > 1 ? " y equipo" : ""}. Ya puedes irte a descansar.</span></div>` : `<h2>Resumen de la entrega</h2>`}
+  const txt = S.resumenEntrega(e), jefe = !!st.me.jefe, salir = fresh && !jefe;
+  let t = salir ? setTimeout(() => { close(); logout(); }, 30000) : null, close;
+  close = sheet(`${fresh ? `<div style="display:grid;justify-items:center;gap:6px;text-align:center"><div class="ckc" style="width:64px;height:64px;border-radius:50%;background:var(--ok);display:grid;place-items:center;color:var(--onc)">${I.check}</div><h2>Turno entregado</h2><span class="mu">Gracias, ${esc(primerNombre(st.me.emp?.nombre || st.me.nombre || e.nombre))}${S.participantes(e).length > 1 ? " y equipo" : ""}.${jefe ? "" : " Ya puedes irte a descansar."}</span></div>` : `<h2>Resumen de la entrega</h2>`}
     <a class="btn honey block" href="${esc(waLink(txt))}" target="_blank" rel="noopener">${I.wa} Enviar por WhatsApp</a>
     <button class="btn lt block" data-a="copy">Copiar texto</button>
-    ${fresh ? `<button class="btn block" data-a="fin">Terminar y cerrar sesión</button><span class="mu xs" style="text-align:center">Tu sesión se cerrará sola en 30 segundos.</span>` : `<button class="btn lt block" data-a="no">Cerrar</button>`}`, (s, c) => {
+    ${salir ? `<button class="btn block" data-a="fin">Terminar y cerrar sesión</button><span class="mu xs" style="text-align:center">Tu sesión se cerrará sola en 30 segundos.</span>` : `<button class="btn lt block" data-a="no">Cerrar</button>`}`, (s, c) => {
     $("[data-a=copy]", s).onclick = () => { copy(txt); if (t) { clearTimeout(t); t = setTimeout(() => { c(); logout(); }, 60000); } };
     $("a", s).addEventListener("click", () => { if (t) { clearTimeout(t); t = setTimeout(() => { c(); logout(); }, 60000); } });
     $("[data-a=fin]", s) && ($("[data-a=fin]", s).onclick = () => { clearTimeout(t); c(); logout(); });
@@ -1226,7 +1295,7 @@ function entregaDoneSheet(e, fresh) {
 function viewMiDia(all) {
   if (!st.hoy) return `<div class="empty">Cargando…</div>`;
   const me = st.me.emp, mine = st.hoy.rutina.filter((r) => r.emp_id === me.id).sort((a, b) => (a.at < b.at ? 1 : -1));
-  const ents = st.hoy.entregas.filter((e) => e.emp_id === me.id);
+  const ents = st.hoy.entregas.filter((e) => S.esParticipante(e, me.id));
   const lateBy = {};
   (all || []).forEach((a) => a.filled.forEach((f) => { if (f) lateBy[a.docs[f.ix].id] = f.late; }));
   const cr = S.califRutina(mine);
@@ -1352,7 +1421,7 @@ function empSheet(emp) {
     <label class="lb" for="en">Nombre</label><input type="text" id="en" maxlength="30" value="${esc(e.nombre)}" autocomplete="off">
     <label class="lb" for="ep">Clave de 4 números</label><input type="tel" inputmode="numeric" id="ep" maxlength="4" placeholder="${emp ? "Déjala vacía para no cambiarla" : "La que te diga el empleado"}" autocomplete="off">
     <span class="lb">Área</span><div class="checks">${S.AREAS.map((a) => `<label><input type="checkbox" data-ar="${a}" ${e.areas.includes(a) ? "checked" : ""}> ${S.AREA_NAME[a]}</label>`).join("")}</div>
-    <span class="lb">Entrega</span><div class="checks">${S.TURNOS.map((t) => `<label><input type="checkbox" data-tu="${t}" ${e.turnos.includes(t) ? "checked" : ""}> ${S.TURNO_NAME[t]}</label>`).join("")}</div>
+    <span class="lb">Entrega</span><div class="checks">${S.TURNOS_CFG.map((t) => `<label><input type="checkbox" data-tu="${t}" ${e.turnos.includes(t) ? "checked" : ""}> ${S.TURNO_NAME[t]}</label>`).join("")}</div>
     <span class="lb">Permisos</span><div class="checks"><label class="wide"><input type="checkbox" id="ev" ${e.ver ? "checked" : ""}> Puede ver todos los registros (jefe de piso o gerente)</label></div>
     <span class="lb">Horario de trabajo</span><div class="checks">${["t1", "t2", "otro", "todo"].map((k) => `<label><input type="radio" name="eh" value="${k}" ${(e.horario?.tipo || "todo") === k ? "checked" : ""}> ${S.HOR_NAME[k]}</label>`).join("")}</div>
     <div class="dnd-h" id="ehx" ${e.horario?.tipo === "otro" ? "" : "hidden"}><label>Entra<input type="time" id="ehi" value="${esc(e.horario?.ini || "12:00")}"></label><label>Sale<input type="time" id="ehf" value="${esc(e.horario?.fin || "20:00")}"></label></div>
@@ -1386,7 +1455,10 @@ function viewAjustes() {
   if (st.me.admin) { const T = st.turnos || st.hoy?.turnos || S.TURNOS_DEF;
     h += card(`<b>${I.alarm} Turnos de la sucursal</b><span class="mu sm">Con estos horarios se decide quién ve los pedidos por fotografiar y a quién le suenan sus avisos.</span>
       <div class="hor">${[["t1", "1er turno"], ["t2", "2º turno"]].map(([k, n]) => `<label><span>${n}</span><span style="display:flex;gap:6px"><input type="time" data-tn="${k}:ini" value="${esc(T[k]?.ini || "")}"><input type="time" data-tn="${k}:fin" value="${esc(T[k]?.fin || "")}"></span></label>`).join("")}</div>
-      <button class="btn lt" data-a="turnos">Guardar turnos</button>`); }
+      <button class="btn lt" data-a="turnos">Guardar turnos</button>`);
+    const on = pedOn();
+    h += card(`<b>${I.box} Fotos de pedidos de delivery</b><span class="mu sm">${on ? "Activadas: el equipo ve la pestaña Pedidos y le llegan avisos para fotografiar cada pedido." : "Desactivadas: no se ve la pestaña Pedidos, no llegan avisos y no cuentan para los puntos."} Es el mismo interruptor de la app de captura.</span>
+      <label class="sw"><input type="checkbox" id="pedSw" ${on ? "checked" : ""}><span></span><b>${on ? "Activadas" : "Desactivadas"}</b></label>`); }
   if (st.me.jefe && hor) h += card(`<b>${I.play} Inicio de la rutina</b><span class="mu sm">${st.me.admin ? "Hora en que la rutina se inicia sola cada día. Déjala vacía para iniciarla a mano. Tú y los supervisores también pueden iniciarla antes desde la app." : "La programa el administrador. Tú puedes iniciarla antes desde la pantalla de rutina."}</span>
     <div class="hor">${[1, 2, 3, 4, 5, 6, 0].map((d) => `<label><span>${S.DIAS_SEM[d]}</span><input type="time" data-hd="${d}" value="${esc(hor[String(d)] || "")}" ${st.me.admin ? "" : "disabled"}></label>`).join("")}</div>${st.me.admin ? `<button class="btn lt" data-a="horario">Guardar horario</button>` : ""}`);
   if (st.installEvt) h += card(`<b>Instalar app</b><button class="btn lt" data-a="install">${I.dl} Instalar en este celular</button>`);
@@ -1492,6 +1564,11 @@ function wireMain(main, all) {
   $("[data-a=midia]", main) && ($("[data-a=midia]", main).onclick = () => goTab("midia", 1));
   wirePanel(main);
   $("[data-a=iniciar]", main) && ($("[data-a=iniciar]", main).onclick = iniciarRutina);
+  $$("[data-a=rutoff]", main).forEach((b) => (b.onclick = rutinaOffSheet));
+  $$("[data-a=ruton]", main).forEach((b) => (b.onclick = rutinaOn));
+  $$("[data-omit]", main).forEach((b) => (b.onclick = () => omitirFoto(b.dataset.omit, true)));
+  $$("[data-unomit]", main).forEach((b) => (b.onclick = () => omitirFoto(b.dataset.unomit, false)));
+  $$("[data-chk]", main).forEach((b) => (b.onclick = () => marcarCasilla(b.dataset.chk, b.dataset.v)));
   $("[data-a=pts]", main) && ($("[data-a=pts]", main).onclick = puntosSheet);
   // Ajustes de cada quien
   $$("[data-tema]", main).forEach((b) => (b.onclick = () => { const v = store.get(); v.tema = b.dataset.tema; store.set(v); applyTheme(); renderMain(); }));
@@ -1499,6 +1576,11 @@ function wireMain(main, all) {
   $("[data-a=nombre]", main) && ($("[data-a=nombre]", main).onclick = async (ev) => { const b = ev.currentTarget, n = $("#myName", main).value.trim(); if (!n) return toast("Escribe tu nombre."); b.disabled = true; try { const r = await api("mi_nombre", { nombre: n }); st.me.nombre = r.nombre; saveSession(); st.heroDone = false; renderMain(); toast("Nombre guardado."); } catch (e) { toast(e.message); } b.disabled = false; });
   $("[data-a=dnd]", main) && ($("[data-a=dnd]", main).onclick = guardarDnd);
   $("[data-a=horario]", main) && ($("[data-a=horario]", main).onclick = guardarHorario);
+  $("#pedSw", main) && ($("#pedSw", main).onchange = async (ev) => {
+    const on = ev.target.checked;
+    try { const r = await api("fotos_pedidos_set", { on }); if (st.hoy) st.hoy.ped_on = r.ped_on; if (st.ped) st.ped.off = !r.ped_on; toast(r.ped_on ? "📷 Fotos de pedidos activadas." : "Fotos de pedidos desactivadas."); renderMain(); }
+    catch (er) { ev.target.checked = !on; toast(er.message); }
+  });
   $("[data-a=turnos]", main) && ($("[data-a=turnos]", main).onclick = async (ev) => {
     const b = ev.currentTarget, t = { t1: {}, t2: {} };
     $$("[data-tn]", main).forEach((i) => { const [k, f] = i.dataset.tn.split(":"); t[k][f] = i.value; });
@@ -1554,7 +1636,7 @@ setInterval(() => { if (!st.token || document.hidden || $(".cam") || $(".sheet-b
 setInterval(() => { if (st.token && !document.hidden) refreshAnimo(); }, 5 * 60e3);
 // Pedidos por fotografiar: cada 30 s en su pestaña, cada minuto para el contador
 setInterval(() => { if (!st.token || document.hidden || $(".cam") || $(".sheet-bg") || typing()) return; if (st.tab === "pedidos") refreshPed(true); else if (st.tab === "registros" && st.panel.sub === "pedidos") refreshPedDia(true); }, 30000);
-setInterval(() => { if (st.token && !document.hidden && st.tab !== "pedidos" && !$(".cam")) refreshPed(true); }, 60000);
+setInterval(() => { if (st.token && !document.hidden && st.tab !== "pedidos" && !$(".cam") && pedOn()) refreshPed(true); }, 60000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden && st.token) { if (st.tab === "registros") refreshPanel(true); else refreshHoy(true); if (st.tab === "panel") refreshTablero(true); } });
 
 (async function boot() {

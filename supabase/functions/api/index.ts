@@ -100,8 +100,9 @@ async function notify(target: "jefes" | "todos" | "equipo", payload: { title: st
   }));
 }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 async function notifyEmp(empId: string | null, payload: { title: string; body: string; tag?: string }) {
-  if (!empId) return;
+  if (!empId || !UUID.test(empId)) return;
   const s = await secrets();
   webpush.setVapidDetails("mailto:avisos@beespizza.app", s.vapid_public, s.vapid_private);
   const { data } = await sb.from("push_subs").select("endpoint,p256dh,auth,dnd_ini,dnd_fin,pend").eq("emp_id", empId);
@@ -120,11 +121,12 @@ async function horarioCfg() { const { data } = await sb.from("config").select("v
 async function inicioInfo(j: string, now: number | null, horario?: any) {
   const [{ data: fila }, hor] = await Promise.all([sb.from("jornadas").select("*").eq("fecha", j).maybeSingle(), horario ? Promise.resolve(horario) : horarioCfg()]);
   const m = S.inicioDe(j, fila, hor, now);
+  if (m === S.RUT_OFF) return { m, off: true, motivo: fila?.off_motivo || null, por: fila?.off_por || null, auto: false, prog: S.hhmmToMin(hor[String(S.diaSem(j))]), horario: hor };
   if (m == null) return { m: null, prog: S.hhmmToMin(hor[String(S.diaSem(j))]), horario: hor };
   return { m, por: fila?.por || "Programada", auto: fila ? !!fila.auto : true, prog: S.hhmmToMin(hor[String(S.diaSem(j))]), horario: hor };
 }
 async function iniciosRango(desde: string, hasta: string, hor: any, nowHoy: number) {
-  const { data } = await sb.from("jornadas").select("fecha,inicio").gte("fecha", desde).lte("fecha", hasta);
+  const { data } = await sb.from("jornadas").select("fecha,inicio,off").gte("fecha", desde).lte("fecha", hasta);
   const filas = Object.fromEntries((data || []).map((x: any) => [x.fecha, x]));
   const out: Record<string, number | null> = {};
   for (let j = hasta; j >= desde; j = S.addDays(j, -1)) out[j] = S.inicioDe(j, filas[j], hor, j === hasta ? nowHoy : null);
@@ -153,8 +155,23 @@ async function misEntregas(id: string, desde: string, cols: string) {
   [...(a || []), ...(c || [])].forEach((x: any) => { if (!vistos.has(x.id)) { vistos.add(x.id); out.push(x); } });
   return out;
 }
-const yo = (ses: any) => ({ id: ses.emp.id, nombre: ses.emp.nombre });
-const puedeEditar = (e: any, ses: any) => !!ses.emp && (S.esParticipante(e, ses.emp.id) || !!ses.emp.ver);
+/* Quién actúa: empleado, supervisor o administrador (id "admin"). Supervisores y administrador no compiten por puntos. */
+const miId = (ses: any) => ses.emp?.id || (ses.admin ? "admin" : null);
+const yo = (ses: any) => ({ id: miId(ses), nombre: quien(ses), ...(ses.jefe ? { jefe: true } : {}) });
+const puedeEditar = (e: any, ses: any) => !!miId(ses) && (ses.jefe || S.esParticipante(e, miId(ses)));
+/* Fotos que puede ver cada quien: las privadas (caja) solo jefes y quien la tomó. */
+const fotosVisibles = (e: any, ses: any) => Object.entries(e?.fotos || {}).filter(([k]) => ses.jefe || !S.esPrivada(e.area, e.turno, k) || S.autorFoto(e, k)?.id === miId(ses)).map(([, p]) => p as string);
+/* Archivos que se pueden borrar: los que no usa la entrega de la que heredó ni las que heredaron de esta. */
+async function libres(e: any, paths: string[]) {
+  const p = paths.filter(Boolean); if (!p.length) return p;
+  const [{ data: hijos }, { data: padre }] = await Promise.all([
+    sb.from("entregas").select("fotos").eq("hereda_de", e.id),
+    e.hereda_de ? sb.from("entregas").select("fotos").eq("id", e.hereda_de) : Promise.resolve({ data: [] as any[] }),
+  ]);
+  const usadas = new Set([...(hijos || []), ...(padre || [])].flatMap((x: any) => Object.values(x.fotos || {})));
+  return p.filter((x) => !usadas.has(x));
+}
+async function fotosOn() { const { data } = await sb.from("delivery_ajustes").select("valor").eq("clave", "fotos_delivery").maybeSingle(); return data ? data.valor !== false : true; }
 async function avisaParticipantes(e: any, payload: { title: string; body: string; tag?: string }) {
   await Promise.all(S.participantes(e).map((p: any) => notifyEmp(p.id, payload)));
 }
@@ -275,52 +292,64 @@ const handlers: Record<string, (b: Body, req: Request) => Promise<unknown>> = {
       sb.from("rutina").select(RUT_COLS).eq("fecha", j).order("at"),
     ]);
     const mine = (rut || []).filter((r: any) => ses.emp && r.emp_id === ses.emp.id).map((r: any) => r.foto);
-    const myEnt = (ent || []).filter((e: any) => ses.emp && S.esParticipante(e, ses.emp.id)).flatMap(entregaFotos);
+    const myEnt = (ent || []).filter((e: any) => ses.emp && S.esParticipante(e, ses.emp.id)).flatMap((e: any) => fotosVisibles(e, ses));
     const { data: eq } = await sb.from("empleados").select("id,nombre");
     const ini = await inicioInfo(j, S.nowMinFor(j));
-    return { fecha: j, ahora: Date.now(), entregas: ent || [], rutina: rut || [], urls: await signed(ses.jefe ? [...(rut || []).map((r: any) => r.foto), ...(ent || []).flatMap(entregaFotos)] : [...mine, ...myEnt]), emp: publicEmp(ses.emp), nombre: ses.nombre, equipo: Object.fromEntries((eq || []).map((x: any) => [x.id, x.nombre])), inicio: ini, retros_nuevas: ses.emp ? await retrosNuevas(ses.emp.id) : 0, turnos: await turnosCfg() };
+    return { fecha: j, ahora: Date.now(), entregas: ent || [], rutina: rut || [], urls: await signed(ses.jefe ? [...(rut || []).map((r: any) => r.foto), ...(ent || []).flatMap(entregaFotos)] : [...mine, ...myEnt]), emp: publicEmp(ses.emp), nombre: ses.nombre, equipo: Object.fromEntries((eq || []).map((x: any) => [x.id, x.nombre])), inicio: ini, retros_nuevas: ses.emp ? await retrosNuevas(ses.emp.id) : 0, turnos: await turnosCfg(), ped_on: await fotosOn() };
   },
 
   async entrega_iniciar(b) {
     const ses = await getSession(b.token);
-    if (!ses.emp) throw new HttpErr(403, "Solo los empleados hacen entregas.");
+    if (!miId(ses)) throw new HttpErr(403, "No tienes habilitadas las entregas.");
     const { area, turno } = b;
     if (!S.AREAS.includes(area) || !S.TURNOS.includes(turno)) throw new HttpErr(400, "Entrega no válida.");
-    if (!ses.emp.ver && (!ses.emp.areas.includes(area) || !ses.emp.turnos.includes(turno))) throw new HttpErr(403, "No tienes habilitada esta entrega.");
+    if (!ses.jefe && !S.puedeTurno(ses.emp, turno, area)) throw new HttpErr(403, "No tienes habilitada esta entrega.");
+    const me = yo(ses);
     if (!S.tasksOf(turno, area).length) throw new HttpErr(400, "Esta lista aún no está lista.");
     const j = S.jornadaOf(Date.now());
     // Entrega compartida: si alguien ya la abrió, se une como colaborador.
     const { data: abiertas } = await sb.from("entregas").select("*").eq("fecha", j).eq("area", area).eq("turno", turno).eq("estado", "en_curso").order("inicio");
     const open = (abiertas || [])[0];
     if (open) {
-      if (S.esParticipante(open, ses.emp.id)) return { entrega: open, urls: await signed(entregaFotos(open)) };
-      const { data: rows, error } = await sb.rpc("entrega_unir", { p_id: open.id, p_quien: yo(ses) });
+      if (S.esParticipante(open, me.id)) return { entrega: open, urls: await signed(fotosVisibles(open, ses)) };
+      const { data: rows, error } = await sb.rpc("entrega_unir", { p_id: open.id, p_quien: me });
       if (error) throw error;
       const upd = rows?.[0] || open;
-      if (upd.emp_id !== ses.emp.id) await notifyEmp(upd.emp_id, { title: "🤝 " + ses.emp.nombre + " se unió a tu " + S.TURNO_NAME[turno].toLowerCase(), body: S.AREA_NAME[area] + " · " + S.countDone(upd) + "/" + S.slots(area, turno).length + " fotos. Ya pueden subir fotos los dos.", tag: "colab-" + upd.id });
-      return { entrega: upd, urls: await signed(entregaFotos(upd)) };
+      await Promise.all(S.participantes(upd).filter((p: any) => p.id !== me.id).map((p: any) => notifyEmp(p.id, { title: "🤝 " + me.nombre + " se unió a tu " + S.TURNO_NAME[turno].toLowerCase(), body: S.AREA_NAME[area] + " · " + S.countDone(upd) + "/" + S.slots(area, turno).length + " fotos. Ya pueden subir fotos juntos.", tag: "colab-" + upd.id })));
+      return { entrega: upd, urls: await signed(fotosVisibles(upd, ses)) };
     }
-    const { data, error } = await sb.from("entregas").insert({ fecha: j, area, turno, emp_id: ses.emp.id, nombre: ses.emp.nombre, total: S.slots(area, turno).length, colab: [yo(ses)] }).select("*").single();
+    const row: any = { fecha: j, area, turno, emp_id: ses.emp?.id || null, nombre: me.nombre, total: S.slots(area, turno).length, colab: [me] };
+    // El cierre arranca con las fotos de la salida intermedia de hoy (se pueden volver a tomar).
+    const de = (S.HEREDA as any)[turno];
+    if (de) {
+      const { data: prev } = await sb.from("entregas").select("*").eq("fecha", j).eq("area", area).eq("turno", de).eq("estado", "entregado").order("fin", { ascending: false }).limit(1).maybeSingle();
+      if (prev) {
+        const keys = new Set(S.slots(area, turno).map((s: any) => s.key));
+        row.fotos = {}; row.foto_por = {}; row.heredadas = {}; row.hereda_de = prev.id;
+        Object.entries(prev.fotos || {}).forEach(([k, p]) => { if (!keys.has(k)) return; const a = S.autorFoto(prev, k); row.fotos[k] = p; if (a) row.foto_por[k] = a; row.heredadas[k] = { at: prev.fin, nombre: a?.nombre || prev.nombre }; });
+      }
+    }
+    const { data, error } = await sb.from("entregas").insert(row).select("*").single();
     if (error) {
       // Otro la abrió al mismo segundo: unirse a esa.
       const { data: otra } = await sb.from("entregas").select("*").eq("fecha", j).eq("area", area).eq("turno", turno).eq("estado", "en_curso").order("inicio").limit(1).maybeSingle();
       if (!otra) throw error;
-      const { data: rows } = await sb.rpc("entrega_unir", { p_id: otra.id, p_quien: yo(ses) });
-      return { entrega: rows?.[0] || otra, urls: await signed(entregaFotos(otra)) };
+      const { data: rows } = await sb.rpc("entrega_unir", { p_id: otra.id, p_quien: me });
+      return { entrega: rows?.[0] || otra, urls: await signed(fotosVisibles(otra, ses)) };
     }
-    // Aviso a los compañeros del área y turno que estén en horario.
-    const [{ data: comp }, turnos] = await Promise.all([sb.from("empleados").select("id,areas,turnos,ver,horario").contains("areas", [area]).contains("turnos", [turno]).neq("id", ses.emp.id), turnosCfg()]);
+    // Aviso a los compañeros del área que estén en horario.
+    const [{ data: comp }, turnos] = await Promise.all([sb.from("empleados").select("id,areas,turnos,ver,horario").contains("areas", [area]), turnosCfg()]);
     const cm = relojMin();
-    await Promise.all((comp || []).filter((x: any) => !x.ver && S.enHorario(x.horario, turnos, cm)).map((x: any) => notifyEmp(x.id, { title: "🧽 " + S.TURNO_NAME[turno] + " de " + S.AREA_NAME[area] + " en curso", body: ses.emp.nombre + " la inició. Entra a Entregas y toca Colaborar para subir fotos.", tag: "ent-ini-" + data.id })));
-    return { entrega: data, urls: {} };
+    await Promise.all((comp || []).filter((x: any) => x.id !== me.id && !x.ver && S.puedeTurno(x, turno, area) && S.enHorario(x.horario, turnos, cm)).map((x: any) => notifyEmp(x.id, { title: "🧽 " + S.TURNO_NAME[turno] + " de " + S.AREA_NAME[area] + " en curso", body: me.nombre + " la inició. Entra a Entregas y toca Colaborar para subir fotos.", tag: "ent-ini-" + data.id })));
+    return { entrega: data, urls: await signed(fotosVisibles(data, ses)) };
   },
 
   async entrega_ver(b) {
     const ses = await getSession(b.token);
     const { data: e } = await sb.from("entregas").select("*").eq("id", b.id).maybeSingle();
     if (!e) throw new HttpErr(404, "Esta entrega ya no existe.");
-    if (!ses.jefe && !S.esParticipante(e, ses.emp?.id)) throw new HttpErr(403, "No puedes ver esta entrega.");
-    return { entrega: e, urls: await signed(entregaFotos(e)) };
+    if (!ses.jefe && !S.esParticipante(e, miId(ses))) throw new HttpErr(403, "No puedes ver esta entrega.");
+    return { entrega: e, urls: await signed(fotosVisibles(e, ses)) };
   },
 
   async entrega_foto(b) {
@@ -330,14 +359,14 @@ const handlers: Record<string, (b: Body, req: Request) => Promise<unknown>> = {
     if (e.estado !== "en_curso") throw new HttpErr(409, "Esta entrega ya se entregó.");
     if (!S.slots(e.area, e.turno).some((s: any) => s.key === b.key)) throw new HttpErr(400, "Foto no válida.");
     const aut = S.autorFoto(e, b.key);
-    if (aut && aut.id !== ses.emp.id && !ses.emp.ver && !e.repetir?.[b.key]) throw new HttpErr(403, "Esta foto la tomó " + aut.nombre + ". Solo esa persona o un supervisor puede cambiarla.");
+    if (aut && aut.id !== miId(ses) && !ses.jefe && !e.repetir?.[b.key] && !e.heredadas?.[b.key]) throw new HttpErr(403, "Esta foto la tomó " + aut.nombre + ". Solo esa persona o un supervisor puede cambiarla.");
     const path = await uploadFoto(e.fecha, b.data);
     const old = e.fotos?.[b.key];
     const { data: rows, error } = await sb.rpc("entrega_set_foto2", { p_id: e.id, p_key: b.key, p_path: path, p_quien: yo(ses) });
     const upd = rows?.[0];
     if (error || !upd) { await removeFotos([path]); if (error) throw error; throw new HttpErr(409, "Esta entrega ya se entregó."); }
-    if (old && upd.fotos?.[b.key] !== old) await removeFotos([old]);
-    return { entrega: upd, urls: await signed(entregaFotos(upd)) };
+    if (old && upd.fotos?.[b.key] !== old && !e.heredadas?.[b.key]) await removeFotos(await libres(e, [old]));
+    return { entrega: upd, urls: await signed(fotosVisibles(upd, ses)) };
   },
 
   async entrega_foto_borrar(b) {
@@ -346,14 +375,46 @@ const handlers: Record<string, (b: Body, req: Request) => Promise<unknown>> = {
     if (!e || !puedeEditar(e, ses)) throw new HttpErr(403, "No puedes editar esta entrega.");
     if (e.estado !== "en_curso") throw new HttpErr(409, "Esta entrega ya se entregó.");
     const aut = S.autorFoto(e, b.key);
-    if (aut && aut.id !== ses.emp.id && !ses.emp.ver) throw new HttpErr(403, "Esta foto la tomó " + aut.nombre + ". Solo esa persona o un supervisor puede borrarla.");
+    if (aut && aut.id !== miId(ses) && !ses.jefe && !e.heredadas?.[b.key]) throw new HttpErr(403, "Esta foto la tomó " + aut.nombre + ". Solo esa persona o un supervisor puede borrarla.");
     const old = e.fotos?.[b.key];
     const { data: rows, error } = await sb.rpc("entrega_del_foto2", { p_id: e.id, p_key: b.key });
     if (error) throw error;
     const upd = rows?.[0];
     if (!upd) throw new HttpErr(409, "Esta entrega ya se entregó.");
-    if (old) await removeFotos([old]);
-    return { entrega: upd, urls: await signed(entregaFotos(upd)) };
+    if (old && !e.heredadas?.[b.key]) await removeFotos(await libres(e, [old]));
+    return { entrega: upd, urls: await signed(fotosVisibles(upd, ses)) };
+  },
+
+  /* "¿Se hicieron salsas hoy?" → No: la tarea queda hecha sin foto. */
+  async entrega_omitir(b) {
+    const ses = await getSession(b.token);
+    const { data: e } = await sb.from("entregas").select("*").eq("id", b.id).maybeSingle();
+    if (!e || !puedeEditar(e, ses)) throw new HttpErr(403, "No puedes editar esta entrega.");
+    if (e.estado !== "en_curso") throw new HttpErr(409, "Esta entrega ya se entregó.");
+    const s = S.slots(e.area, e.turno).find((x: any) => x.key === b.key);
+    if (!s || !s.task.opt) throw new HttpErr(400, "Esta foto no se puede omitir.");
+    if (e.fotos?.[b.key]) throw new HttpErr(409, "Primero borra la foto.");
+    const { data: rows, error } = await sb.rpc("entrega_set_omit", { p_id: e.id, p_key: b.key, p_on: !!b.on });
+    if (error) throw error;
+    return { entrega: rows?.[0] || e, urls: await signed(fotosVisibles(rows?.[0] || e, ses)) };
+  },
+
+  /* Casillas obligatorias: "Toda la producción lleva fecha", "Corte X y terminal coinciden". */
+  async entrega_check(b) {
+    const ses = await getSession(b.token);
+    const { data: e } = await sb.from("entregas").select("*").eq("id", b.id).maybeSingle();
+    if (!e || !puedeEditar(e, ses)) throw new HttpErr(403, "No puedes editar esta entrega.");
+    if (e.estado !== "en_curso") throw new HttpErr(409, "Esta entrega ya se entregó.");
+    const t = S.casillas(e.area, e.turno).find((x: any) => x.id === b.tid);
+    if (!t) throw new HttpErr(400, "Casilla no válida.");
+    let val: any = null;
+    if (b.val === true) val = { si: true, por: quien(ses), at: new Date().toISOString() };
+    else if (b.val && b.val.no) { if (!t.confNo) throw new HttpErr(400, "Esta casilla solo se confirma."); val = { no: true, c: String(b.val.c || "").trim().slice(0, 200), por: quien(ses), at: new Date().toISOString() }; }
+    const { data: rows, error } = await sb.rpc("entrega_set_check", { p_id: e.id, p_key: t.id, p_val: val });
+    if (error) throw error;
+    const upd = rows?.[0] || e;
+    if (val?.no) await notify("jefes", { title: "⚠️ " + t.t + ": " + t.confNo.toLowerCase(), body: quien(ses) + " · " + S.AREA_NAME[e.area] + (val.c ? " · " + val.c : ""), tag: "chk-" + e.id + "-" + t.id });
+    return { entrega: upd, urls: await signed(fotosVisibles(upd, ses)) };
   },
 
   async entrega_entregar(b) {
@@ -363,13 +424,15 @@ const handlers: Record<string, (b: Body, req: Request) => Promise<unknown>> = {
     if (e.estado === "entregado") return { entrega: e };
     const faltan = S.slots(e.area, e.turno).length - S.countDone(e);
     if (faltan > 0) throw new HttpErr(409, "Faltan " + faltan + " fotos.");
+    const cf = S.casillasFaltan(e);
+    if (cf > 0) throw new HttpErr(409, "Falta confirmar: " + S.casillas(e.area, e.turno).filter((t: any) => !e.checks?.[t.id]).map((t: any) => t.conf).join(", ") + ".");
     const rep = S.pendRepetir(e);
     if (rep > 0) throw new HttpErr(409, "Te falta repetir " + rep + " foto" + (rep > 1 ? "s" : "") + ".");
-    const { data: upd, error } = await sb.from("entregas").update({ estado: "entregado", fin: new Date().toISOString(), entrego_por: ses.emp.nombre }).eq("id", e.id).select("*").single();
+    const { data: upd, error } = await sb.from("entregas").update({ estado: "entregado", fin: new Date().toISOString(), entrego_por: quien(ses) }).eq("id", e.id).select("*").single();
     if (error) throw error;
     const pp = S.participantes(upd);
     await notify("jefes", { title: "✅ Entrega de " + S.TURNO_NAME[upd.turno].toLowerCase() + " · " + S.AREA_NAME[upd.area], body: (pp.length > 1 ? S.nombresTxt(pp) + " entregaron" : upd.nombre + " entregó") + " a las " + S.horaIso(upd.fin) + " con todas sus fotos.", tag: "entrega-" + upd.id });
-    await Promise.all(pp.filter((p: any) => p.id !== ses.emp.id).map((p: any) => notifyEmp(p.id, { title: "✅ " + S.TURNO_NAME[upd.turno] + " de " + S.AREA_NAME[upd.area] + " entregado", body: ses.emp.nombre + " entregó la lista a las " + S.horaIso(upd.fin) + ".", tag: "entrega-" + upd.id })));
+    await Promise.all(pp.filter((p: any) => p.id !== miId(ses)).map((p: any) => notifyEmp(p.id, { title: "✅ " + S.TURNO_NAME[upd.turno] + " de " + S.AREA_NAME[upd.area] + " entregado", body: quien(ses) + " entregó la lista a las " + S.horaIso(upd.fin) + ".", tag: "entrega-" + upd.id })));
     return { entrega: upd };
   },
 
@@ -380,6 +443,7 @@ const handlers: Record<string, (b: Body, req: Request) => Promise<unknown>> = {
     if (!r) throw new HttpErr(400, "Tarea no válida.");
     const j = S.jornadaOf(Date.now());
     const ini = await inicioInfo(j, S.nowMinFor(j));
+    if (ini.m === S.RUT_OFF) throw new HttpErr(409, "Hoy no hay rutina" + (ini.motivo ? " (" + ini.motivo + ")" : "") + ". No hace falta tomar fotos.");
     if (!r.win && ini.m == null) throw new HttpErr(409, "La rutina aún no inicia. Pídele a tu supervisor que la inicie.");
     // ¿Hay una repetición pendiente de esta tarea? Si se le pidió a otra persona, solo ella puede cubrirla dentro de los 20 minutos.
     const pend = await repPendientes(j, r.id);
@@ -485,7 +549,6 @@ const handlers: Record<string, (b: Body, req: Request) => Promise<unknown>> = {
     if (!ses.jefe) throw new HttpErr(403, "Solo supervisores y administrador.");
     const { data: e } = await sb.from("entregas").select("*").eq("id", b.id).maybeSingle();
     if (!e) throw new HttpErr(404, "Esta entrega ya no existe.");
-    if (e.turno !== "apertura") throw new HttpErr(409, "Repetir solo aplica a la entrega de apertura.");
     if (!e.fotos?.[b.key]) throw new HttpErr(400, "Esa foto no existe.");
     const txt = String(b.txt || "").trim().slice(0, 200);
     if (!txt) throw new HttpErr(400, "Escribe qué hay que corregir.");
@@ -494,7 +557,8 @@ const handlers: Record<string, (b: Body, req: Request) => Promise<unknown>> = {
     const { data: rows, error } = await sb.rpc("entrega_set_repetir", { p_id: e.id, p_key: b.key, p_val: { txt, por: quien(ses), at: now } });
     if (error) throw error;
     const s = S.slots(e.area, e.turno).find((x: any) => x.key === b.key);
-    await notifyEmp(S.autorFoto(e, b.key)?.id || e.emp_id, { title: "🔁 Repetir en tu apertura: " + (s?.task.t || "foto"), body: txt + " — " + quien(ses) + ". Toma la foto de nuevo y vuelve a entregar.", tag: "rep-ent-" + e.id });
+    const au = S.autorFoto(e, b.key);
+    if (!au?.jefe) await notifyEmp(au?.id || e.emp_id, { title: "🔁 Corregir en tu " + S.TURNO_NAME[e.turno].toLowerCase() + ": " + (s?.task.t || "foto"), body: txt + " — " + quien(ses) + ". Toma la foto de nuevo y vuelve a entregar.", tag: "rep-ent-" + e.id });
     return { entrega: rows?.[0] };
   },
 
@@ -523,6 +587,7 @@ const handlers: Record<string, (b: Body, req: Request) => Promise<unknown>> = {
     const j = S.jornadaOf(Date.now()), now = S.nowMinFor(j);
     if (now >= S.CUT_MIN - 30) throw new HttpErr(409, "Ya es muy tarde para iniciar la rutina de hoy.");
     const ini = await inicioInfo(j, now);
+    if (ini.m === S.RUT_OFF) throw new HttpErr(409, "Hoy la rutina está desactivada. Reactívala primero.");
     if (ini.m != null) throw new HttpErr(409, "La rutina ya inició a las " + S.fmtMin(ini.m) + (ini.por ? " (" + ini.por + ")" : "") + ".");
     const at = new Date().toISOString();
     const { error } = await sb.from("jornadas").insert({ fecha: j, inicio: at, por: quien(ses), auto: false });
@@ -530,6 +595,39 @@ const handlers: Record<string, (b: Body, req: Request) => Promise<unknown>> = {
     const m = Math.round(S.minOf(at, j));
     await notify("todos", { title: "▶️ Rutina iniciada por " + quien(ses), body: "Desde las " + S.fmtMin(m) + ". Las primeras tareas tocan a las " + S.fmtMin(m + 60) + ".", tag: "inicio-" + j });
     return { inicio: await inicioInfo(j, S.nowMinFor(j)) };
+  },
+
+  /* "Hoy no hay rutina": no se piden fotos, no hay avisos de atraso y nadie pierde puntos. */
+  async rutina_off(b) {
+    const ses = await getSession(b.token);
+    if (!ses.jefe) throw new HttpErr(403, "Solo supervisores y administrador.");
+    const j = S.jornadaOf(Date.now());
+    const motivo = String(b.motivo || "").trim().slice(0, 120) || null;
+    const { data: fila } = await sb.from("jornadas").select("fecha").eq("fecha", j).maybeSingle();
+    const cambio = { off: true, off_motivo: motivo, off_por: quien(ses) };
+    const { error } = fila ? await sb.from("jornadas").update(cambio).eq("fecha", j) : await sb.from("jornadas").insert({ fecha: j, inicio: null, por: null, auto: false, ...cambio });
+    if (error) throw error;
+    await notify("todos", { title: "⏸️ Hoy no hay rutina", body: (motivo ? motivo + " — " : "") + quien(ses) + ". No hace falta tomar fotos de la rutina hoy.", tag: "inicio-" + j });
+    return { inicio: await inicioInfo(j, S.nowMinFor(j)) };
+  },
+
+  async rutina_on(b) {
+    const ses = await getSession(b.token);
+    if (!ses.jefe) throw new HttpErr(403, "Solo supervisores y administrador.");
+    const j = S.jornadaOf(Date.now());
+    const { data: fila } = await sb.from("jornadas").select("*").eq("fecha", j).maybeSingle();
+    if (fila && !fila.inicio) await sb.from("jornadas").delete().eq("fecha", j);
+    else if (fila) await sb.from("jornadas").update({ off: false, off_motivo: null, off_por: null }).eq("fecha", j);
+    await notify("todos", { title: "▶️ La rutina de hoy se reactivó", body: quien(ses) + " la volvió a activar.", tag: "inicio-" + j });
+    return { inicio: await inicioInfo(j, S.nowMinFor(j)) };
+  },
+
+  async fotos_pedidos_set(b) {
+    const ses = await getSession(b.token);
+    if (!ses.admin) throw new HttpErr(403, "Solo el administrador.");
+    const { error } = await sb.from("delivery_ajustes").upsert({ clave: "fotos_delivery", valor: !!b.on, por: quien(ses), cambio: new Date().toISOString() });
+    if (error) throw error;
+    return { ped_on: !!b.on };
   },
 
   async horario_guardar(b) {
@@ -597,7 +695,7 @@ const handlers: Record<string, (b: Body, req: Request) => Promise<unknown>> = {
       sb.from("empleados").select("retro_visto").eq("id", ses.emp.id).maybeSingle(),
     ]);
     const { data: ped } = await sb.from("pedido_fotos").select("*").eq("emp_id", ses.emp.id).gte("fecha", desde).order("at", { ascending: false });
-    const paths = [...(rut || []).map((r: any) => r.foto), ...(ent || []).flatMap((x: any) => Object.entries(x.fotos || {}).filter(([k]) => x.calif?.[k]?.c || x.repetir?.[k]).map(([, p]) => p as string)), ...(ped || []).map((x: any) => x.foto)];
+    const paths = [...(rut || []).map((r: any) => r.foto), ...(ent || []).flatMap((x: any) => Object.entries(x.fotos || {}).filter(([k]) => (x.calif?.[k]?.c || x.repetir?.[k]) && (!S.esPrivada(x.area, x.turno, k) || S.autorFoto(x, k)?.id === ses.emp.id)).map(([, p]) => p as string)), ...(ped || []).map((x: any) => x.foto)];
     return { rutina: rut || [], entregas: ent || [], pedidos: ped || [], urls: await signed(paths), visto: e?.retro_visto || null };
   },
 
@@ -612,7 +710,7 @@ const handlers: Record<string, (b: Body, req: Request) => Promise<unknown>> = {
     const hoyJ = S.jornadaOf(Date.now()), lunes = S.lunesDe(hoyJ), lunesAnt = S.addDays(lunes, -7), desde = S.addDays(hoyJ, -30);
     const [{ data: rut }, { data: ent }, hor] = await Promise.all([
       sb.from("rutina").select("id,fecha,task_id,emp_id,nombre,at,nota,anulado,rep_de,rep_at").gte("fecha", desde < lunesAnt ? desde : lunesAnt),
-      sb.from("entregas").select("fecha,emp_id,nombre,estado,area,turno,fotos,calif,foto_por,colab").gte("fecha", lunesAnt),
+      sb.from("entregas").select("fecha,emp_id,nombre,estado,area,turno,fotos,calif,foto_por,colab,heredadas").gte("fecha", lunesAnt),
       horarioCfg(),
     ]);
     const { data: pf } = await sb.from("pedido_fotos").select("fecha,emp_id,nombre,jefe,min_desp,nota").gte("fecha", lunesAnt);
@@ -641,9 +739,10 @@ const handlers: Record<string, (b: Body, req: Request) => Promise<unknown>> = {
   async entrega_borrar(b) {
     const ses = await getSession(b.token);
     if (!ses.admin) throw new HttpErr(403, "Solo el administrador puede borrar.");
-    const { data } = await sb.from("entregas").select("fotos").eq("id", b.id).maybeSingle();
+    const { data } = await sb.from("entregas").select("id,fotos,hereda_de").eq("id", b.id).maybeSingle();
+    const borrar = data ? await libres(data, entregaFotos(data)) : [];
     await sb.from("entregas").delete().eq("id", b.id);
-    if (data) await removeFotos(entregaFotos(data));
+    await removeFotos(borrar);
     return { ok: true };
   },
 
@@ -738,6 +837,7 @@ const handlers: Record<string, (b: Body, req: Request) => Promise<unknown>> = {
   async pedidos_hoy(b) {
     const ses = await getSession(b.token);
     const j = S.jornadaOf(Date.now()), turnos = await turnosCfg();
+    if (!(await fotosOn())) return { fecha: j, ahora: Date.now(), off: true, fuera: false, horario: "", pendientes: [], hechos: [], sin_foto: 0, urls: {} };
     const fuera = !!ses.emp && !ses.jefe && !S.enHorario(ses.emp.horario, turnos, relojMin());
     const lista = await pedidosConFoto(inicioJornadaIso(j));
     const ventana = Date.now() - S.FOTO_VENTANA * 60e3;
@@ -806,7 +906,7 @@ const handlers: Record<string, (b: Body, req: Request) => Promise<unknown>> = {
   async pedido_nuevo(b, req) {
     const s = await secrets(); if (req.headers.get("x-cron-key") !== s.cron) throw new HttpErr(403, "No autorizado.");
     const { data: p } = await sb.from("delivery_pedidos").select("*").eq("id", String(b.id || "")).maybeSingle();
-    if (!p || minDesde(p.created_at) > S.FOTO_VENTANA) return { ok: true, nada: true };
+    if (!p || minDesde(p.created_at) > S.FOTO_VENTANA || !(await fotosOn())) return { ok: true, nada: true };
     await notifyEnTurno({ title: "📷 Foto del pedido: " + tituloPedido(p), body: resumenPedido(p) + ". Tómale foto antes de entregarlo.", tag: "ped-" + p.id });
     return { ok: true };
   },
@@ -816,7 +916,8 @@ const handlers: Record<string, (b: Body, req: Request) => Promise<unknown>> = {
     const ahora = Date.now();
     const lista = await pedidosConFoto(new Date(ahora - S.FOTO_VENTANA * 60e3).toISOString(), new Date(ahora - S.FOTO_MIN * 60e3).toISOString());
     let enviados = 0;
-    for (const x of lista.filter((y: any) => !y.foto)) {
+    const on = await fotosOn();
+    for (const x of on ? lista.filter((y: any) => !y.foto) : []) {
       const { error } = await sb.from("avisos").insert({ clave: "foto-tarde:" + x.id });
       if (error) continue;
       enviados++;
@@ -879,6 +980,17 @@ const handlers: Record<string, (b: Body, req: Request) => Promise<unknown>> = {
       enviados++;
       // Exterior: por ahora solo al equipo (no al administrador).
       await notify(a.r.win ? "equipo" : "todos", { title: "⏰ " + a.r.t + " atrasado", body: a.text, tag: "atraso-" + a.r.id });
+    }
+    // 5:45 p.m.: si nadie entregó la salida del 1er turno de un área, aviso a supervisores y administrador.
+    if (cm >= 1065 && cm < 1140) {
+      const { data: ents } = await sb.from("entregas").select("area,estado").eq("fecha", j).eq("turno", "apertura");
+      for (const area of S.AREAS) {
+        if (!S.tasksOf("apertura", area).length || (ents || []).some((x: any) => x.area === area && x.estado === "entregado")) continue;
+        const { error } = await sb.from("avisos").insert({ clave: "salida1:" + j + ":" + area });
+        if (error) continue;
+        enviados++;
+        await notify("jefes", { title: "⏰ Falta la salida del 1er turno · " + S.AREA_NAME[area], body: (ents || []).some((x: any) => x.area === area) ? "Está en curso pero no se ha entregado." : "Nadie la ha iniciado.", tag: "salida1-" + area });
+      }
     }
     await sb.from("avisos").delete().lt("creado", new Date(Date.now() - 3 * 86400e3).toISOString());
     return { ok: true, enviados };

@@ -30,7 +30,8 @@ export const TASKS = {
       { id: "c12", t: "Área de laminado limpia" },
       { id: "c13", t: "Puerta entre salón y cocina limpia", p: ["Parte frontal", "Parte trasera"] },
       { id: "c14", t: "Comedor de empleados limpio y trapeado" },
-      { id: "c15", t: "Carritos limpios" }
+      { id: "c15", t: "Carritos limpios" },
+      { id: "c16", t: "Piso de cocina tallado y trapeado" }
     ],
     salon: [
       { id: "s1", t: "Baños limpios y sin botes de basura", p: ["Baño de chicos", "Baño de chicas", "Lavabo de chicos", "Lavabo de chicas"] },
@@ -51,12 +52,65 @@ export const TASKS = {
       { id: "s16", t: "Tapete tallado y limpio" }
     ]
   },
-  apertura: { cocina: [], salon: [] }
+  /* "apertura" = Salida del 1er turno (quien se va a las 3:00 o 5:30). */
+  apertura: {
+    cocina: [
+      { id: "a1", t: "Área de escaleras despejada" },
+      { id: "a2", t: "Lavadero despejado, sin trapos" },
+      { id: "a3", t: "Baño de personal limpio y trapeado" },
+      { id: "a4", t: "Área de cajas despejada" },
+      { id: "a5", t: "Pasillo del área de cajas despejado, barrido y trapeado" },
+      { id: "a6", t: "Área de wash libre y despejada" },
+      { id: "a7", t: "Lavabo del personal limpio y despejado" },
+      { id: "a8", t: "Cámara de refrigeración trapeada y en orden", p: ["Estante 1 en orden", "Estante 2 en orden", "Piso trapeado", "Área de masas", "Hawaianas limpias"] },
+      { id: "a9", t: "Make limpia, surtida y con porcionadores listos" },
+      { id: "a10", t: "Área de laminado limpia" },
+      { id: "a11", t: "Puerta entre salón y cocina limpia", p: ["Parte frontal", "Parte trasera"] },
+      { id: "a12", t: "Comedor de empleados limpio y trapeado" },
+      { id: "a13", t: "Piso de cocina limpio" },
+      { id: "a14", t: "Carros de bases", p: ["Bases de 35 y 40 cm", "Orillas de 35, 40 y puff"] },
+      { id: "a15", t: "Producción lista", p: ["Cárnicos procesados", "Verdura procesada", "Insumos grameados (papas, boneless, alitas)", "Alitas para Cheesy Wings"], n: "Toda producción hecha se deja con la fecha en que se hizo. Que se vea la etiqueta en la foto. Cheesy Wings: gramaje correcto y parte delgada de la alita.", conf: "Toda la producción lleva su fecha" },
+      { id: "a16", t: "Salsas", opt: "¿Se hicieron salsas hoy?", optNo: "No se hicieron salsas", n: "Una foto con toda la producción de salsas, con su fecha." }
+    ],
+    salon: [
+      { id: "b1", t: "Baños limpios y sin botes de basura", p: ["Baño de chicos", "Baño de chicas", "Lavabo de chicos", "Lavabo de chicas"] },
+      { id: "b2", t: "Área de salsas limpia y en orden", p: ["Bolsas correctamente colocadas", "Área limpia y en orden"] },
+      { id: "b3", t: "Mesas limpias" },
+      { id: "b4", t: "Salón barrido y trapeado, con mesas limpias", n: "Foto panorámica de todo el salón." },
+      { id: "b5", t: "Teles con menú y video en salón" },
+      { id: "b6", t: "Taylor (máquina de helado) limpia", n: "Debe verse toda la Taylor." },
+      { id: "b7", t: "Área de caja en orden y limpia", p: ["Área de empaque surtida y en orden", "Rollos y cajas 3 y 4"] },
+      { id: "b8", t: "Estante de refrescos limpio y rellenado", n: "Deben verse ambos refris." },
+      { id: "b9", t: "Kratkos limpios y con agua", p: ["Poniendo el agua", "Kratko limpio"] },
+      { id: "b10", t: "Piso barrido y trapeado", p: ["Área de corte", "Área de caja"] },
+      { id: "b11", t: "Tabletas de delivery encendidas" },
+      { id: "b12", t: "Lavabo del personal (área de corte) limpio y en orden" },
+      { id: "b13", t: "Área de corte limpia y despejada", p: ["Mesa de corte", "Mesa de especieros"] },
+      { id: "b14", t: "Paneles frontales limpios", n: "Cristales frente a la caja." },
+      { id: "b15", t: "Cristales del área de corte limpios" },
+      { id: "b16", t: "Caja cuadrada", p: ["Corte X", "Total de la terminal"], priv: true, n: "Solo la ven tú, los supervisores y el administrador.", conf: "El corte X y la terminal coinciden", confNo: "No coinciden" },
+      { id: "b17", t: "Nivel de cajas", p: ["Cajas de 35 y 40 cm", "Cajas de complemento"] },
+      { id: "b18", t: "Tapas de botes de basura limpias", p: ["Bote 1", "Bote 2"] }
+    ]
+  },
+  intermedio: { cocina: [], salon: [] }
 };
+/* Salida intermedia de cocina: todo el cierre menos la Make y el piso (siguen con movimiento). Sus fotos pasan al cierre. */
+TASKS.intermedio.cocina = TASKS.cierre.cocina.filter((t) => t.id !== "c11" && t.id !== "c16");
+export const HEREDA = { cierre: "intermedio" };
 export const AREAS = ["cocina", "salon"];
-export const TURNOS = ["cierre", "apertura"];
+export const TURNOS = ["apertura", "intermedio", "cierre"];
 export const AREA_NAME = { cocina: "Cocina", salon: "Salón" };
-export const TURNO_NAME = { cierre: "Cierre", apertura: "Apertura" };
+export const TURNO_NAME = { apertura: "Salida 1er turno", intermedio: "Salida intermedia", cierre: "Cierre" };
+export const TURNO_CORTO = { apertura: "1er turno", intermedio: "Intermedia", cierre: "Cierre" };
+/* Turnos que se habilitan por persona (la intermedia la puede hacer cualquiera del área). */
+export const TURNOS_CFG = ["apertura", "cierre"];
+export function puedeTurno(emp, turno, area) {
+  if (!emp) return false;
+  if (emp.ver) return true;
+  if (!(emp.areas || []).includes(area)) return false;
+  return turno === "intermedio" || (emp.turnos || []).includes(turno);
+}
 
 export const ZONAS = [
   { id: "banos", n: "Baños" },
@@ -123,7 +177,13 @@ export function participantes(e) {
 export function esParticipante(e, id) { return !!(e && id && (e.emp_id === id || (e.colab || []).some((c) => c && c.id === id))); }
 export function autorFoto(e, key) { const q = e && e.foto_por && e.foto_por[key]; return q ? q : e && e.fotos && e.fotos[key] ? { id: e.emp_id, nombre: e.nombre } : null; }
 export function nombresTxt(pp) { const n = pp.map((p) => p.nombre); return n.length <= 1 ? n.join("") : n.slice(0, -1).join(", ") + " y " + n[n.length - 1]; }
-export function countDone(e) { const f = (e && e.fotos) || {}; return slots(e.area, e.turno).filter((s) => f[s.key]).length; }
+export function omitida(e, key) { return !!(e && e.omitidas && e.omitidas[key]); }
+export function hecha(e, key) { return !!((e.fotos && e.fotos[key]) || omitida(e, key)); }
+export function countDone(e) { return slots(e.area, e.turno).filter((s) => hecha(e, s.key)).length; }
+/* Casillas que hay que confirmar antes de entregar. */
+export function casillas(area, turno) { return tasksOf(turno, area).filter((t) => t.conf); }
+export function casillasFaltan(e) { return casillas(e.area, e.turno).filter((t) => !(e.checks && e.checks[t.id])).length; }
+export function esPrivada(area, turno, key) { const s = slots(area, turno).find((x) => x.key === key); return !!(s && s.task.priv); }
 export function pendRepetir(e) { return Object.keys((e && e.repetir) || {}).length; }
 /* Calificación general de una entrega: promedio de las fotos calificadas. */
 export function califEntrega(e) {
@@ -141,14 +201,18 @@ export function califRutina(docs) {
 
 /* ---------- Rutina ---------- */
 /* Horarios esperados. H: hora programada · dl: límite a tiempo · from/to: cuándo cuenta un registro. */
+/* Día con la rutina desactivada ("Hoy no hay rutina"). */
+export const RUT_OFF = -1;
 export function schedule(r, ini) {
   const out = [];
   if (r.win) {
+    if (ini === RUT_OFF) return out;
     WINDOWS.forEach((w, i) => out.push({ i, H: w[0], end: w[1], dl: w[1] + w[2], from: w[0], to: i + 1 < WINDOWS.length ? WINDOWS[i + 1][0] : CUT_MIN, label: "Ronda " + (i + 1) }));
     return out;
   }
   /* Sin inicio no hay horarios: la rutina cuenta desde que alguien la inicia (o desde la hora programada). */
   if (ini == null) return out;
+  if (ini === RUT_OFF) return out;
   for (let H = ini + r.every, i = 0; H < CUT_MIN; H += r.every, i++) {
     out.push({ i, H, dl: H + TOL, from: i === 0 ? ini : H - r.every + TOL, to: Math.min(H + r.every, CUT_MIN), label: fmtMin(H) });
   }
@@ -192,6 +256,7 @@ export function analyze(r, itemsIn, now, ini) {
     else if (now == null || s.to <= now) out.missed++;
     else out.pending++;
   });
+  if (ini === RUT_OFF) { out.state = "off"; out.rank = 4; out.text = "Hoy no hay rutina"; out.apagada = true; return out; }
   if (now == null) return out;
   const rk = repPend.findIndex(Boolean);
   if (rk >= 0 && now < CUT_MIN) {
@@ -249,16 +314,21 @@ export function resumenEntrega(e) {
   let ok = 0;
   const cal = e.calif || {};
   const rows = tasks.map((t) => {
-    const mine = ss.filter((s) => s.task.id === t.id), done = mine.every((s) => f[s.key]); if (done) ok++;
+    const mine = ss.filter((s) => s.task.id === t.id), done = mine.every((s) => hecha(e, s.key)); if (done) ok++;
+    if (mine.every((s) => omitida(e, s.key))) return "➖ " + t.t + ": " + (t.optNo || "no aplica");
     const notas = mine.map((s) => cal[s.key]).filter((c) => c && c.n);
     const worst = notas.length ? notas.reduce((a, b) => (b.n < a.n ? b : a)) : null;
     const extra = worst ? " · " + NOTAS[worst.n][0] + (worst.n <= 2 && worst.c ? " " + worst.c : "") : "";
-    return (done ? "✅ " : "❌ ") + t.t + extra;
+    const chk = t.conf && e.checks && e.checks[t.id];
+    const ctxt = !chk ? "" : !chk.no ? " · ☑️ " + t.conf : " · ⚠️ " + (t.confNo || "No") + (chk.c ? ": " + chk.c : "");
+    return (done ? "✅ " : "❌ ") + t.t + extra + ctxt;
   });
   const c = califEntrega(e);
   const head = ["*Entrega de " + TURNO_NAME[e.turno].toLowerCase() + "*", "Bee's Pizza Sullivan · " + AREA_NAME[e.area], "📅 " + fechaLarga(e.fecha), (participantes(e).length > 1 ? "👥 " + nombresTxt(participantes(e)) + " (inició " + e.nombre + ")" : "👤 " + e.nombre),
     "🕒 Inició " + horaIso(e.inicio) + (e.estado === "entregado" ? " · Entregó " + horaIso(e.fin) : " · ⏳ En curso"),
     "📋 " + ok + "/" + tasks.length + " tareas · " + countDone(e) + "/" + ss.length + " fotos"];
+  const her = Object.keys(e.heredadas || {}).length;
+  if (her) head.push("🔄 " + her + " foto" + (her > 1 ? "s" : "") + " de la salida intermedia");
   if (c.nota) head.push("⭐ Calificación: " + notaTxt(c.nota) + " (" + c.avg.toFixed(1) + ") · " + c.rated + "/" + c.total + " fotos calificadas");
   if (e.nota_general) head.push("💬 " + e.nota_general + (e.nota_por ? " — " + e.nota_por : ""));
   return head.concat([""], rows).join("\n");
@@ -266,7 +336,7 @@ export function resumenEntrega(e) {
 export function resumenRutina(j, docs, isToday, ini) {
   const now = isToday ? nowMinFor(j) : null, all = rutAll(docs, j, now, ini), st = dayStats(all);
   const lines = ["*Checklist de rutina*", "Bee's Pizza Sullivan", "📅 " + fechaLarga(j) + (isToday ? " · corte " + horaIso(new Date().toISOString()) : ""),
-    ini == null ? "▶️ La rutina no se inició" : "▶️ Inició " + fmtMin(ini),
+    ini === RUT_OFF ? "⏸️ Hoy no hay rutina" : ini == null ? "▶️ La rutina no se inició" : "▶️ Inició " + fmtMin(ini),
     "📋 " + (st.pct == null ? "Sin horarios vencidos aún" : st.pct + "% a tiempo") + " · ✅ " + st.ok + " · ⚠️ " + st.late + " tarde · ❌ " + st.missed + " sin hacer"];
   const cr = califRutina(docs.filter((d) => !d.anulado || d.nota));
   const reps = docs.filter((d) => d.anulado).length;
@@ -295,6 +365,7 @@ export function diaSem(j) { const [y, m, d] = j.split("-").map(Number); return n
 export function hhmmToMin(t) { const m = /^(\d{1,2}):(\d{2})$/.exec(t || ""); return m ? +m[1] * 60 + +m[2] : null; }
 /* Minuto de inicio de una jornada: el que alguien marcó, o el programado si ya pasó. null = aún no inicia. */
 export function inicioDe(j, fila, horario, now) {
+  if (fila && fila.off) return RUT_OFF;
   if (fila && fila.inicio) return Math.round(minOf(fila.inicio, j));
   const prog = hhmmToMin(horario && horario[String(diaSem(j))]);
   if (prog == null) return null;
@@ -319,7 +390,7 @@ const NPTS = { 4: 2, 3: 1, 2: 0, 1: -1 };
 export const FOTO_MIN = 15;      /* minutos para tomar la foto a tiempo */
 export const FOTO_VENTANA = 60;  /* solo se piden fotos de pedidos registrados en la última hora */
 export const FOTO_DIAS = 60;     /* las fotos se guardan 60 días */
-export const TURNOS_DEF = { t1: { ini: "09:00", fin: "17:00" }, t2: { ini: "15:00", fin: "23:30" } };
+export const TURNOS_DEF = { t1: { ini: "09:00", fin: "17:30" }, t2: { ini: "15:00", fin: "23:30" } };
 export const HOR_NAME = { t1: "1er turno", t2: "2º turno", otro: "Otro horario", todo: "Todo el día" };
 /* Rango [ini, fin) en minutos del día del horario de una persona; null = todo el día. */
 export function rangoHorario(h, turnos) {
@@ -343,13 +414,14 @@ export function puntosSemana(dias, entregas, fotos) {
   const t = {};
   const P = (id, nombre) => (t[id] = t[id] || { id, nombre, pts: 0, ok: 0, late: 0, rep: 0, ent: 0, notas: [] });
   dias.forEach((pp) => Object.entries(pp).forEach(([id, x]) => { const p = P(id, x.nombre); p.ok += x.ok; p.late += x.late; p.rep += x.rep; p.notas.push(...x.notas); }));
-  // Entregas: 5 pts + calificación×2, repartidos entre quienes participaron según cuántas fotos subió cada uno.
+  // Entregas: 5 pts (salida intermedia 3) + calificación×2, repartidos entre quienes participaron según cuántas fotos subió cada uno.
+  // Supervisores y administrador no compiten; las fotos heredadas de la salida intermedia ya contaron allá.
   (entregas || []).forEach((e) => {
-    if (!e.emp_id || e.estado !== "entregado") return;
-    const c = califEntrega(e), tot = 5 + (c.nota ? NPTS[c.nota] * 2 : 0);
+    if (e.estado !== "entregado") return;
+    const c = califEntrega(e), tot = (e.turno === "intermedio" ? 3 : 5) + (c.nota ? NPTS[c.nota] * 2 : 0);
     const cuenta = {}, nom = {}; let n = 0;
-    Object.keys(e.fotos || {}).forEach((k) => { const a = autorFoto(e, k); if (!a) return; cuenta[a.id] = (cuenta[a.id] || 0) + 1; nom[a.id] = a.nombre; n++; });
-    if (!n) { cuenta[e.emp_id] = 1; nom[e.emp_id] = e.nombre; n = 1; }
+    Object.keys(e.fotos || {}).forEach((k) => { if (e.heredadas && e.heredadas[k]) return; const a = autorFoto(e, k); if (!a || a.jefe || !a.id || a.id === "admin") return; cuenta[a.id] = (cuenta[a.id] || 0) + 1; nom[a.id] = a.nombre; n++; });
+    if (!n) { if (!e.emp_id || Object.keys(e.foto_por || {}).length) return; cuenta[e.emp_id] = 1; nom[e.emp_id] = e.nombre; n = 1; }
     Object.entries(cuenta).forEach(([id, k]) => { const p = P(id, nom[id] || e.nombre); p.ent++; p.pts += (tot * k) / n; });
   });
   // Fotos de pedidos: a tiempo +2, tarde +1, y su calificación como en las entregas. Supervisores y administrador no compiten.
