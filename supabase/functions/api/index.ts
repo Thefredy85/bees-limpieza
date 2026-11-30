@@ -295,7 +295,11 @@ const handlers: Record<string, (b: Body, req: Request) => Promise<unknown>> = {
     const myEnt = (ent || []).filter((e: any) => ses.emp && S.esParticipante(e, ses.emp.id)).flatMap((e: any) => fotosVisibles(e, ses));
     const { data: eq } = await sb.from("empleados").select("id,nombre");
     const ini = await inicioInfo(j, S.nowMinFor(j));
-    return { fecha: j, ahora: Date.now(), entregas: ent || [], rutina: rut || [], urls: await signed(ses.jefe ? [...(rut || []).map((r: any) => r.foto), ...(ent || []).flatMap(entregaFotos)] : [...mine, ...myEnt]), emp: publicEmp(ses.emp), nombre: ses.nombre, equipo: Object.fromEntries((eq || []).map((x: any) => [x.id, x.nombre])), inicio: ini, retros_nuevas: ses.emp ? await retrosNuevas(ses.emp.id) : 0, turnos: await turnosCfg(), ped_on: await fotosOn() };
+    // Cierre de anoche de las áreas que lo reciben en la mañana (opcional).
+    const areasRec = Object.keys(S.RECIBIR).filter((a) => ses.jefe || ses.emp?.areas?.includes(a));
+    const { data: anoche } = areasRec.length ? await sb.from("entregas").select("*").eq("fecha", S.addDays(j, -1)).eq("turno", "cierre").eq("estado", "entregado").in("area", areasRec).order("fin", { ascending: false }) : { data: [] as any[] };
+    const anochePaths = (anoche || []).flatMap((e: any) => [...fotosVisibles(e, ses), e.recibido?.foto]);
+    return { fecha: j, ahora: Date.now(), entregas: ent || [], rutina: rut || [], anoche: anoche || [], urls: await signed([...(ses.jefe ? [...(rut || []).map((r: any) => r.foto), ...(ent || []).flatMap(entregaFotos)] : [...mine, ...myEnt]), ...anochePaths]), emp: publicEmp(ses.emp), nombre: ses.nombre, equipo: Object.fromEntries((eq || []).map((x: any) => [x.id, x.nombre])), inicio: ini, retros_nuevas: ses.emp ? await retrosNuevas(ses.emp.id) : 0, turnos: await turnosCfg(), ped_on: await fotosOn() };
   },
 
   async entrega_iniciar(b) {
@@ -383,6 +387,33 @@ const handlers: Record<string, (b: Body, req: Request) => Promise<unknown>> = {
     if (!upd) throw new HttpErr(409, "Esta entrega ya se entregó.");
     if (old && !e.heredadas?.[b.key]) await removeFotos(await libres(e, [old]));
     return { entrega: upd, urls: await signed(fotosVisibles(upd, ses)) };
+  },
+
+  /* Recibir el cierre de anoche: "en orden" o "encontré algo mal" (con tareas, comentario y foto opcional). */
+  async cierre_recibir(b) {
+    const ses = await getSession(b.token);
+    if (!miId(ses)) throw new HttpErr(403, "No puedes recibir el cierre.");
+    const { data: e } = await sb.from("entregas").select("*").eq("id", b.id).maybeSingle();
+    if (!e || e.turno !== "cierre" || e.estado !== "entregado" || !(S.RECIBIR as any)[e.area]) throw new HttpErr(404, "Ese cierre no se puede recibir.");
+    if (!ses.jefe && !ses.emp?.areas?.includes(e.area)) throw new HttpErr(403, "No eres de esta área.");
+    if (e.fecha !== S.addDays(S.jornadaOf(Date.now()), -1)) throw new HttpErr(409, "Solo se recibe el cierre de anoche.");
+    if (e.recibido && e.recibido.id !== miId(ses)) throw new HttpErr(409, "Ya lo recibió " + e.recibido.por + ".");
+    const ok = !!b.ok;
+    const tareas = S.tasksOf("cierre", e.area);
+    const items = ok ? [] : (Array.isArray(b.items) ? b.items : []).map((id: string) => tareas.find((t: any) => t.id === id)?.t).filter(Boolean).slice(0, 20);
+    const c = ok ? null : String(b.c || "").trim().slice(0, 300) || null;
+    if (!ok && !items.length && !c) throw new HttpErr(400, "Marca qué encontraste mal o escribe un comentario.");
+    const foto = !ok && b.foto ? await uploadFoto(S.jornadaOf(Date.now()), b.foto) : null;
+    if (e.recibido?.foto) await removeFotos([e.recibido.foto]);
+    const recibido = { ok, items, c, foto, por: quien(ses), id: miId(ses), at: new Date().toISOString() };
+    const { data: upd, error } = await sb.from("entregas").update({ recibido }).eq("id", e.id).select("*").single();
+    if (error) throw error;
+    if (!ok) {
+      const body = quien(ses) + " · " + (items.length ? items.join(", ") : "") + (c ? (items.length ? " · " : "") + c : "");
+      await notify("jefes", { title: "⚠️ Cierre de " + S.AREA_NAME[e.area].toLowerCase() + " de anoche: encontraron algo mal", body, tag: "rec-" + e.id });
+      await Promise.all(S.participantes(e).map((p: any) => notifyEmp(p.id, { title: "⚠️ Al recibir tu cierre de " + S.AREA_NAME[e.area].toLowerCase() + " encontraron algo", body, tag: "rec-" + e.id })));
+    }
+    return { entrega: upd, urls: await signed([...fotosVisibles(upd, ses), foto]) };
   },
 
   /* "¿Se hicieron salsas hoy?" → No: la tarea queda hecha sin foto. */
@@ -573,7 +604,7 @@ const handlers: Record<string, (b: Body, req: Request) => Promise<unknown>> = {
       sb.from("rutina").select(RUT_COLS).eq("fecha", fecha).order("at"),
       sb.from("rutina").select("id,fecha,task_id,at,anulado,rep_de,rep_at").gte("fecha", desde),
     ]);
-    const paths = [...(rut || []).map((r: any) => r.foto), ...(ent || []).flatMap(entregaFotos)];
+    const paths = [...(rut || []).map((r: any) => r.foto), ...(ent || []).flatMap((e: any) => [...entregaFotos(e), e.recibido?.foto])];
     const { data: eq } = await sb.from("empleados").select("id,nombre");
     const hor = await horarioCfg();
     const inicios = await iniciosRango(fecha < desde ? fecha : desde, hoyJ, hor, S.nowMinFor(hoyJ));
@@ -736,11 +767,14 @@ const handlers: Record<string, (b: Body, req: Request) => Promise<unknown>> = {
     return { ok: true };
   },
 
+  /* Borrar una entrega: el administrador y los supervisores cualquiera; quien participa, solo si sigue en curso. */
   async entrega_borrar(b) {
     const ses = await getSession(b.token);
-    if (!ses.admin) throw new HttpErr(403, "Solo el administrador puede borrar.");
-    const { data } = await sb.from("entregas").select("id,fotos,hereda_de").eq("id", b.id).maybeSingle();
-    const borrar = data ? await libres(data, entregaFotos(data)) : [];
+    const { data } = await sb.from("entregas").select("*").eq("id", b.id).maybeSingle();
+    if (!data) return { ok: true };
+    if (!ses.jefe && !(data.estado === "en_curso" && S.esParticipante(data, miId(ses)))) throw new HttpErr(403, "Solo puedes eliminar una entrega en curso en la que participas.");
+    if (!ses.admin) await notify("jefes", { title: "🗑️ Se eliminó " + S.TURNO_NAME[data.turno].toLowerCase() + " de " + S.AREA_NAME[data.area].toLowerCase(), body: quien(ses) + " la eliminó con " + S.countDone(data) + " de " + S.slots(data.area, data.turno).length + " fotos.", tag: "del-" + data.id });
+    const borrar = data ? [...(await libres(data, entregaFotos(data))), data.recibido?.foto].filter(Boolean) : [];
     await sb.from("entregas").delete().eq("id", b.id);
     await removeFotos(borrar);
     return { ok: true };

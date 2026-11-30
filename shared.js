@@ -98,6 +98,9 @@ export const TASKS = {
 /* Salida intermedia de cocina: todo el cierre menos la Make y el piso (siguen con movimiento). Sus fotos pasan al cierre. */
 TASKS.intermedio.cocina = TASKS.cierre.cocina.filter((t) => t.id !== "c11" && t.id !== "c16");
 export const HEREDA = { cierre: "intermedio" };
+/* Recibir el cierre de anoche (opcional): áreas donde el turno de la mañana revisa cómo quedó el cierre. */
+export const RECIBIR = { salon: true };
+export function recibidoTxt(r) { return !r ? "" : r.ok ? "📥 Recibido en orden · " + r.por + " " + horaIso(r.at) : "⚠️ Reporte al recibir · " + r.por + " " + horaIso(r.at) + (r.items && r.items.length ? " · " + r.items.join(", ") : "") + (r.c ? " · " + r.c : ""); }
 export const AREAS = ["cocina", "salon"];
 export const TURNOS = ["apertura", "intermedio", "cierre"];
 export const AREA_NAME = { cocina: "Cocina", salon: "Salón" };
@@ -331,6 +334,7 @@ export function resumenEntrega(e) {
   if (her) head.push("🔄 " + her + " foto" + (her > 1 ? "s" : "") + " de la salida intermedia");
   if (c.nota) head.push("⭐ Calificación: " + notaTxt(c.nota) + " (" + c.avg.toFixed(1) + ") · " + c.rated + "/" + c.total + " fotos calificadas");
   if (e.nota_general) head.push("💬 " + e.nota_general + (e.nota_por ? " — " + e.nota_por : ""));
+  if (e.recibido) head.push(recibidoTxt(e.recibido));
   return head.concat([""], rows).join("\n");
 }
 export function resumenRutina(j, docs, isToday, ini) {

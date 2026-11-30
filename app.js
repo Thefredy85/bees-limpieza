@@ -1153,11 +1153,68 @@ function viewEntregas() {
   return `<div class="sect"><h2>Entregas de hoy</h2>${toca ? `<span class="pill run">Toca ${S.TURNO_NAME[toca].toLowerCase()}</span>` : ""}</div>
     <div class="egrid">${areas.map((a, i) => `<section class="earea gl ${a}" style="animation-delay:${i * 90}ms"><span class="eorb" aria-hidden="true"></span>
       <div class="ehd"><span class="eic">${I[a]}</span><div><span class="tg">Área</span><b>${S.AREA_NAME[a]}</b></div></div>
-      <div class="ebtns">${S.TURNOS.map((t) => turnoBtn(t, a)).join("")}</div></section>`).join("")}</div>
+      ${recibeHtml(a)}<div class="ebtns">${S.TURNOS.map((t) => turnoBtn(t, a)).join("")}</div></section>`).join("")}</div>
     <section class="etips gl" style="animation-delay:${areas.length * 90 + 60}ms"><b>${I.star} Para una entrega 🟢 Excelente</b>
       <div class="tip"><span>💡</span><span><b>Con buena luz</b>Prende la luz del área antes de tomar la foto.</span></div>
       <div class="tip"><span>🖼️</span><span><b>Que se vea completo</b>Aléjate un paso: la foto debe mostrar toda el área, no solo una parte.</span></div>
       <div class="tip"><span>👀</span><span><b>Revisa antes de entregar</b>Toca cada foto para verla en grande; si salió borrosa, cámbiala.</span></div></section>`;
+}
+/* Recibir el cierre de anoche (opcional, en la mañana). */
+const anocheDe = (area) => (st.hoy?.anoche || []).find((e) => e.area === area);
+function recibeHtml(area) {
+  if (!S.RECIBIR[area]) return "";
+  const e = anocheDe(area); if (!e) return "";
+  const r = e.recibido;
+  if (r) return `<div class="recibe ${r.ok ? "ok" : "bad"}">${esc(S.recibidoTxt(r))}</div>`;
+  if (S.mxDate(nowMs()).getUTCHours() >= 15) return "";
+  return `<button class="recibe" data-recibir="${area}"><span>📥</span><span><b>Recibir el cierre de anoche</b><span class="xs">Opcional · lo entregó ${esc(quienes(e))} a las ${S.horaIso(e.fin)}</span></span>${I.right}</button>`;
+}
+function recibirSheet(area) {
+  const e = anocheDe(area); if (!e) return;
+  const tareas = S.tasksOf("cierre", area), U = st.hoy.urls || {}, sel = new Set(); let foto = null;
+  sheet(`<div id="rcv"></div>`, (sh, close) => {
+    const box = $("#rcv", sh);
+    const paso1 = () => {
+      box.innerHTML = `<h2>📥 Cierre de anoche · ${S.AREA_NAME[area]}</h2><span class="mu sm">Lo entregó ${esc(quienes(e))} a las ${S.horaIso(e.fin)}. Revisa cómo encontraste el área. Es opcional.</span>
+        <div class="thumbs" style="margin:6px 0">${S.slots(area, "cierre").filter((x) => e.fotos?.[x.key] && U[e.fotos[x.key]]).map((x) => `<a href="${esc(U[e.fotos[x.key]])}" target="_blank" rel="noopener"><img alt="" loading="lazy" src="${esc(U[e.fotos[x.key]])}"><span class="cap">${esc(x.multi ? x.label : x.task.t)}</span></a>`).join("")}</div>
+        <button class="btn honey block" data-a="ok">✅ Lo recibí en orden</button><button class="btn danger block" data-a="mal">⚠️ Encontré algo mal</button><button class="btn lt block" data-a="no">Ahora no</button>`;
+      $("[data-a=no]", box).onclick = close;
+      $("[data-a=mal]", box).onclick = paso2;
+      $("[data-a=ok]", box).onclick = (ev) => enviar(true, ev.currentTarget);
+    };
+    const paso2 = () => {
+      box.innerHTML = `<h2>⚠️ ¿Qué encontraste mal?</h2><span class="mu sm">Toca las tareas que no estaban bien. Le avisamos a tu supervisor y a quien hizo el cierre.</span>
+        <div class="chips">${tareas.map((t) => `<button class="chip${sel.has(t.id) ? " on" : ""}" data-t="${t.id}">${esc(t.t)}</button>`).join("")}</div>
+        <textarea id="rc" maxlength="300" placeholder="Comentario (opcional)"></textarea>
+        <button class="btn lt block" data-a="foto">${I.cam} ${foto ? "Cambiar foto ✓" : "Agregar foto (opcional)"}</button>
+        <p class="err" id="re"></p><button class="btn danger block" data-a="env">Enviar reporte</button><button class="btn lt block" data-a="atras">Atrás</button>`;
+      $$("[data-t]", box).forEach((b) => (b.onclick = () => { sel.has(b.dataset.t) ? sel.delete(b.dataset.t) : sel.add(b.dataset.t); b.classList.toggle("on"); }));
+      $("[data-a=atras]", box).onclick = paso1;
+      $("[data-a=foto]", box).onclick = () => { const c = $("#rc", box).value; openCamera({ title: "Lo que encontraste", sub: "Cierre de anoche", onPhoto: async (blob) => { foto = await blobToB64(blob); paso2(); $("#rc", box).value = c; } }); };
+      $("[data-a=env]", box).onclick = (ev) => enviar(false, ev.currentTarget);
+    };
+    const enviar = async (ok, b) => {
+      const c = ok ? "" : $("#rc", box).value.trim();
+      if (!ok && !sel.size && !c) return ($("#re", box).textContent = "Marca qué encontraste mal o escribe un comentario.");
+      b.disabled = true;
+      try {
+        const r = await api("cierre_recibir", { id: e.id, ok, items: [...sel], c, foto: ok ? null : foto });
+        const i = st.hoy.anoche.findIndex((x) => x.id === e.id); if (i >= 0) st.hoy.anoche[i] = r.entrega; st.hoy.urls = { ...st.hoy.urls, ...(r.urls || {}) };
+        close(); vibrate(30); toast(ok ? "📥 Listo: recibido en orden." : "⚠️ Reporte enviado. Ya le avisamos a tu supervisor.", 4000); renderMain();
+      } catch (er) { toast(er.message); b.disabled = false; }
+    };
+    paso1();
+  });
+}
+async function borrarEntregaAbierta() {
+  const e = st.ent; if (!e) return;
+  const n = Object.keys(e.fotos || {}).length;
+  if (!(await confirmSheet("¿Seguro que deseas eliminar esta entrega?", n ? "Se subieron " + n + " foto" + (n > 1 ? "s" : "") + " y se eliminarán. No se puede deshacer." : "Todavía no tiene fotos.", "Eliminar", true))) return;
+  try {
+    await api("entrega_borrar", { id: e.id });
+    fuentes().forEach((D) => { if (D.entregas) D.entregas = D.entregas.filter((x) => x.id !== e.id); });
+    st.ent = null; toast("🗑️ Entrega eliminada."); renderMain(); refreshHoy(true);
+  } catch (er) { toast(er.message); }
 }
 async function openEntrega(area, turno) {
   toast("Abriendo…", 8000);
@@ -1192,6 +1249,7 @@ function viewChecklist() {
       return `<button class="slot" data-shot="${s.key}" ${locked ? "disabled" : ""}><span class="add">${I.cam}${esc(s.multi ? s.label : "Tomar foto")}</span></button>`;
     }).join("")}</div>${t.conf ? casillaHtml(e, t, locked) : ""}</section>`;
   }).join("");
+  if (!locked || st.me.jefe) h += `<div class="pad" style="margin-top:6px"><button class="btn lt block" data-a="delent" style="color:var(--red)">${I.trash} Eliminar esta entrega</button></div>`;
   return h + `<div aria-hidden="true" style="height:84px"></div>`;
 }
 function casillaHtml(e, t, locked) {
@@ -1380,7 +1438,8 @@ function viewRegistros() {
       return `<section class="card" style="margin:0 14px 10px"><div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start"><div><b style="font-size:15px">${S.TURNO_NAME[e.turno]} · ${S.AREA_NAME[e.area]}</b><div class="mu xs">${esc(quienes(e))} · inició ${S.horaIso(e.inicio)}${e.estado === "entregado" ? " · entregó " + S.horaIso(e.fin) : ""} · ${n}/${ss.length}</div></div><span class="pill ${e.estado === "entregado" ? "ok" : "run"}">${e.estado === "entregado" ? "Entregado" : S.pendRepetir(e) ? "🔁 Repitiendo" : "En curso"}</span></div>
         <div style="display:flex;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap">${c.nota ? `<span style="font:400 22px/1 var(--fd)">${S.NOTAS[c.nota][0]} ${S.NOTAS[c.nota][1]}</span><span class="mu xs">${c.avg.toFixed(1)} · ${c.rated}/${c.total} calificadas</span>` : `<span class="mu sm">Sin calificar · ${c.total} fotos</span>`}</div>
         ${e.nota_general ? `<div class="cmt" style="margin-top:8px"><b>Comentario general · ${esc(e.nota_por || "")}</b>${esc(e.nota_general)}</div>` : ""}
-        <div class="thumbs">${ss.map((s) => { const p = f[s.key], url = p && D.urls[p], cap = s.multi ? s.label : s.task.t, cn = cal[s.key] && cal[s.key].n; return url ? `<button class="${rep[s.key] ? "rb-rep" : ""}" style="${rep[s.key] ? "outline:2px solid var(--red)" : ""}" data-gal="${e.id}" data-key="${s.key}" aria-label="Calificar ${esc(cap)}"><img alt="" loading="lazy" src="${esc(url)}">${cn ? `<span class="nb">${S.NOTAS[cn][0]}</span>` : rep[s.key] ? `<span class="nb">🔁</span>` : ""}<span class="cap">${esc(cap)}</span></button>` : `<div class="miss">Falta: ${esc(cap)}</div>`; }).join("")}</div>
+        ${e.recibido ? `<div class="recibe ${e.recibido.ok ? "ok" : "bad"}" style="margin-top:8px">${esc(S.recibidoTxt(e.recibido))}${e.recibido.foto && D.urls[e.recibido.foto] ? ` <a href="${esc(D.urls[e.recibido.foto])}" target="_blank" rel="noopener">Ver foto</a>` : ""}</div>` : ""}
+        <div class="thumbs">${ss.map((s) => { const p = f[s.key], url = p && D.urls[p], cap = s.multi ? s.label : s.task.t, cn = cal[s.key] && cal[s.key].n; return url ? `<button class="${rep[s.key] ? "rb-rep" : ""}" style="${rep[s.key] ? "outline:2px solid var(--red)" : ""}" data-gal="${e.id}" data-key="${s.key}" aria-label="Calificar ${esc(cap)}"><img alt="" loading="lazy" src="${esc(url)}">${cn ? `<span class="nb">${S.NOTAS[cn][0]}</span>` : rep[s.key] ? `<span class="nb">🔁</span>` : ""}<span class="cap">${esc(cap)}</span></button>` : S.omitida(e, s.key) ? `<div class="miss">➖ ${esc(s.task.optNo || cap)}</div>` : `<div class="miss">Falta: ${esc(cap)}</div>`; }).join("")}</div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">${first ? `<button class="btn honey sm" data-gal="${e.id}" data-key="${first.key}">⭐ Calificar</button>` : ""}<button class="btn lt sm" data-gen="${idx}">💬 Comentario general</button><a class="btn lt sm" href="${esc(waLink(S.resumenEntrega(e)))}" target="_blank" rel="noopener">${I.wa} WhatsApp</a><button class="btn lt sm" data-zipent="${idx}" ${n ? "" : "disabled"}>${I.dl} ZIP</button>${st.me.admin ? `<button class="btn danger sm" data-delent="${idx}" aria-label="Borrar entrega">${I.trash}</button>` : ""}</div>
         <span class="mu xs" style="display:block;margin-top:6px">Toca una foto para calificarla y deslizar a la siguiente. Mantenla presionada para calificar rápido.</span></section>`;
     }).join("") : `<div class="empty">No hay entregas en esta jornada.</div>`;
@@ -1544,6 +1603,8 @@ function wireMain(main, all) {
   $$("[data-rut]", main).forEach((b) => (b.onclick = () => startRutina(all[+b.dataset.rut])));
   $$("[data-zone]", main).forEach((b) => (b.onclick = () => { const z = b.dataset.zone, sec = b.parentElement; const open = sec.classList.contains("closed"); st.zoneOpen[z] = open; sec.classList.toggle("closed", !open); b.setAttribute("aria-expanded", open); }));
   $$("[data-t]", main).forEach((b) => (b.onclick = () => openEntrega(b.dataset.a, b.dataset.t)));
+  $$("[data-recibir]", main).forEach((b) => (b.onclick = () => recibirSheet(b.dataset.recibir)));
+  $("[data-a=delent]", main) && ($("[data-a=delent]", main).onclick = borrarEntregaAbierta);
   $("[data-a=back]", main) && ($("[data-a=back]", main).onclick = () => { st.ent = null; renderMain(); refreshHoy(true); });
   $$("[data-shot]", main).forEach((b) => (b.onclick = () => shotEntrega(b.dataset.shot)));
   $$("[data-view]", main).forEach((b) => (b.onclick = () => viewEntregaPhoto(b.dataset.view)));
