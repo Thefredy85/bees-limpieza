@@ -165,6 +165,8 @@ function quickRate(x, y, onPick) {
 /* Los mismos registros viven en varias vistas (panel, rutina, registros): se actualizan en todas. */
 const fuentes = () => [st.panel.data, st.tablero, st.hoy].filter(Boolean);
 function ponRegistro(reg) { fuentes().forEach((D) => { const i = (D.rutina || []).findIndex((x) => x.id === reg.id); if (i >= 0) D.rutina[i] = { ...D.rutina[i], ...reg }; }); }
+const primerNombre = (n) => String(n || "").trim().split(/\s+/)[0];
+const quienes = (e) => { const pp = S.participantes(e); return pp.length > 1 ? "👥 " + S.nombresTxt(pp.map((p) => ({ nombre: primerNombre(p.nombre) }))) : e.nombre; };
 function ponEntrega(e) { fuentes().forEach((D) => { const i = (D.entregas || []).findIndex((x) => x.id === e.id); if (i >= 0) D.entregas[i] = e; }); }
 async function rateRutina(id, nota, coment, quiet) {
   try {
@@ -207,7 +209,7 @@ function galeriaEntrega(entId, startKey) {
       e = get(); const s = keys[i], cal = (e.calif || {})[s.key] || {}, rep = (e.repetir || {})[s.key], url = D.urls[e.fotos[s.key]], c = S.califEntrega(e);
       box.innerHTML = `<div style="display:grid;gap:10px">
         <div class="gv"><img alt="" src="${esc(url || "")}"><span class="cnt">${i + 1} / ${keys.length}</span>${i > 0 ? `<button class="nav prev" data-a="prev" aria-label="Anterior">${I.left}</button>` : ""}${i < keys.length - 1 ? `<button class="nav next" data-a="next" aria-label="Siguiente">${I.right}</button>` : ""}</div>
-        <div><b style="font-size:16px">${esc(s.task.t)}</b>${s.multi ? `<div class="mu sm">${esc(s.label)}</div>` : ""}</div>
+        <div><b style="font-size:16px">${esc(s.task.t)}</b>${s.multi ? `<div class="mu sm">${esc(s.label)}</div>` : ""}${S.participantes(e).length > 1 && S.autorFoto(e, s.key) ? `<div class="mu sm">📸 Foto de ${esc(S.autorFoto(e, s.key).nombre)}</div>` : ""}</div>
         ${rep ? `<div class="repbox"><b>🔁 Repetir pedido</b><span class="sm">${esc(rep.txt)} — ${esc(rep.por)}</span></div>` : ""}
         ${rateBtns(cal.n, "rn")}
         <textarea id="gc" maxlength="300" placeholder="Comentario de esta foto (opcional)">${esc(cal.c || "")}</textarea>
@@ -630,9 +632,11 @@ async function retrosSheet() {
     R.rutina.forEach((r) => { const t = S.RUTINA.find((x) => x.id === r.task_id), url = R.urls[r.foto];
       items.push({ f: r.fecha, at: r.rep_at || r.cal_at || r.at, h: `<div class="mi" style="flex-wrap:wrap">${url ? `<img alt="" src="${esc(url)}" data-lbr="${esc(url)}">` : `<img alt="">`}<div style="flex:1;min-width:0"><b style="display:block">${esc(t?.t || "Rutina")}${nuevo(r.rep_at || r.cal_at)}</b><span class="mu xs">${esc(S.diaCorto(r.fecha))} ${+r.fecha.slice(8)} · ${S.horaIso(r.at)}</span>${r.nota ? `<div style="margin-top:3px">${notaPill(r.nota)}</div>` : ""}</div>
         ${r.anulado ? `<div class="repbox" style="width:100%"><b>🔁 ${esc(r.rep_por)} pidió repetir</b><span class="sm">${esc(r.rep_txt)}</span></div>` : r.coment ? `<div class="cmt" style="width:100%"><b>${esc(r.cal_por || "")}</b>${esc(r.coment)}</div>` : ""}</div>` }); });
-    R.entregas.forEach((e) => { const c = S.califEntrega(e), cal = e.calif || {}, ultimo = [e.nota_at, ...Object.values(cal).map((x) => x && x.at)].filter(Boolean).sort().pop();
-      const notas = S.slots(e.area, e.turno).filter((sl) => cal[sl.key] && (cal[sl.key].c || cal[sl.key].n <= 2));
-      items.push({ f: e.fecha, at: ultimo || e.fin || e.inicio, h: `<div class="mi" style="padding:12px;display:grid;gap:8px"><div style="display:flex;align-items:center;gap:8px"><div style="flex:1"><b>${S.TURNO_NAME[e.turno]} · ${S.AREA_NAME[e.area]}${nuevo(ultimo)}</b><br><span class="mu xs">${esc(S.diaCorto(e.fecha))} ${+e.fecha.slice(8)} · ${e.estado === "entregado" ? "entregaste " + S.horaIso(e.fin) : "en curso"}</span></div>${c.nota ? notaPill(c.nota) : `<span class="pill gr">Sin calificar</span>`}</div>
+    R.entregas.forEach((e) => { const yoId = st.me.emp.id, pp = S.participantes(e), mia = (k) => S.autorFoto(e, k)?.id === yoId;
+      const c = S.califEntrega(e), cal = e.calif || {}, ultimo = [e.nota_at, ...Object.entries(cal).filter(([k]) => mia(k)).map(([, x]) => x && x.at)].filter(Boolean).sort().pop();
+      const notas = S.slots(e.area, e.turno).filter((sl) => cal[sl.key] && mia(sl.key) && (cal[sl.key].c || cal[sl.key].n <= 2));
+      const misF = Object.keys(e.fotos || {}).filter(mia).length;
+      items.push({ f: e.fecha, at: ultimo || e.fin || e.inicio, h: `<div class="mi" style="padding:12px;display:grid;gap:8px"><div style="display:flex;align-items:center;gap:8px"><div style="flex:1"><b>${S.TURNO_NAME[e.turno]} · ${S.AREA_NAME[e.area]}${nuevo(ultimo)}</b><br><span class="mu xs">${esc(S.diaCorto(e.fecha))} ${+e.fecha.slice(8)} · ${e.estado === "entregado" ? (pp.length > 1 ? "entregado " : "entregaste ") + S.horaIso(e.fin) : "en curso"}${pp.length > 1 ? " · 👥 con " + esc(S.nombresTxt(pp.filter((p) => p.id !== yoId))) + " · tus fotos: " + misF : ""}</span></div>${c.nota ? notaPill(c.nota) : `<span class="pill gr">Sin calificar</span>`}</div>
         ${e.nota_general ? `<div class="cmt"><b>Comentario general · ${esc(e.nota_por || "")}</b>${esc(e.nota_general)}</div>` : ""}
         ${notas.map((sl) => `<div class="cmt"><b>${S.NOTAS[cal[sl.key].n]?.[0] || ""} ${esc(sl.task.t)}${sl.multi ? " · " + esc(sl.label) : ""}</b>${esc(cal[sl.key].c || S.NOTAS[cal[sl.key].n]?.[1] || "")}</div>`).join("")}</div>` }); });
     (R.pedidos || []).forEach((x) => { const url = R.urls[x.foto], ult = x.cal_at;
@@ -812,10 +816,10 @@ function viewPanel() {
     const porEnt = {}; pc.filter((x) => x.k === "e").forEach((x) => (porEnt[x.e.id] = porEnt[x.e.id] || []).push(x));
     Object.values(porEnt).forEach((xs) => { const hh = Math.floor(xs[0].m / 60) * 60; (grupos[hh] = grupos[hh] || { L: [], R: [] }).R.push({ k: "E", xs }); });
     const foto = (x) => {
-      if (x.k === "E") { const e = x.xs[0].e; return `<button class="rc qc qe it" style="--c:var(--honey)" data-pgal="${e.id}" data-pkey="${x.xs[0].sl.key}"><span class="st"></span><span class="qth">${x.xs.slice(0, 3).map((y) => `<img alt="" loading="lazy" src="${esc(T.urls[e.fotos[y.sl.key]])}">`).join("")}</span><b>${S.TURNO_NAME[e.turno]} · ${S.AREA_NAME[e.area]}</b><span class="sm">${esc(e.nombre)} · ${x.xs.length} foto${x.xs.length > 1 ? "s" : ""} sin calificar</span><span class="pill run">${I.star} Calificar</span></button>`; }
+      if (x.k === "E") { const e = x.xs[0].e; return `<button class="rc qc qe it" style="--c:var(--honey)" data-pgal="${e.id}" data-pkey="${x.xs[0].sl.key}"><span class="st"></span><span class="qth">${x.xs.slice(0, 3).map((y) => `<img alt="" loading="lazy" src="${esc(T.urls[e.fotos[y.sl.key]])}">`).join("")}</span><b>${S.TURNO_NAME[e.turno]} · ${S.AREA_NAME[e.area]}</b><span class="sm">${esc(quienes(e))} · ${x.xs.length} foto${x.xs.length > 1 ? "s" : ""} sin calificar</span><span class="pill run">${I.star} Calificar</span></button>`; }
       const url = x.k === "r" ? T.urls[x.d.foto] : T.urls[x.e.fotos[x.sl.key]];
       const tt = x.k === "r" ? (S.RUTINA.find((r) => r.id === x.d.task_id)?.t || "") : (x.sl.multi ? x.sl.label : x.sl.task.t);
-      const who = x.k === "r" ? x.d.nombre + " · " + S.horaIso(x.d.at) : S.TURNO_NAME[x.e.turno] + " " + S.AREA_NAME[x.e.area] + " · " + x.e.nombre;
+      const who = x.k === "r" ? x.d.nombre + " · " + S.horaIso(x.d.at) : S.TURNO_NAME[x.e.turno] + " " + S.AREA_NAME[x.e.area] + " · " + quienes(x.e);
       const id = x.k === "r" ? "r:" + x.d.id : "e:" + x.e.id + ":" + x.sl.key;
       return `<div class="rc qc it" data-q="${esc(id)}"><span class="flash"></span><img alt="" loading="lazy" src="${esc(url)}" data-qlb="${esc(url)}"><b>${esc(tt)}</b><span class="sm">${esc(who)}</span><span class="qr">${[4, 3, 2, 1].map((n) => `<button class="qd n${n}" data-qn="${n}" aria-label="${S.NOTAS[n][1]}"></button>`).join("")}</span></div>`;
     };
@@ -852,9 +856,9 @@ function ramaEntregas(T, j) {
     if (!S.tasksOf(turno, area).length) return rcard(COLS.n, S.TURNO_NAME[turno], "Lista por definir");
     if (!e) return rcard(COLS.n, S.TURNO_NAME[turno], "Sin iniciar");
     const c = S.califEntrega(e), n = S.countDone(e), tot = S.slots(area, turno).length, rp = S.pendRepetir(e);
-    if (e.estado !== "entregado") return rcard(rp ? COLS.r : COLS.y, S.TURNO_NAME[turno], esc(e.nombre) + " · " + (rp ? "repitiendo " + rp : "en curso " + n + "/" + tot), "", `data-pgal="${e.id}"`);
+    if (e.estado !== "entregado") return rcard(rp ? COLS.r : COLS.y, S.TURNO_NAME[turno], esc(quienes(e)) + " · " + (rp ? "repitiendo " + rp : "en curso " + n + "/" + tot), "", `data-pgal="${e.id}"`);
     const full = c.rated === c.total;
-    return rcard(full ? COLS.g : COLS.y, S.TURNO_NAME[turno], esc(e.nombre) + " · " + S.horaIso(e.fin), `<span class="pill ${full ? "ok" : "run"}">${full ? S.notaTxt(c.nota) : c.rated + "/" + c.total + " calificadas"}</span>`, `data-pgal="${e.id}"`);
+    return rcard(full ? COLS.g : COLS.y, S.TURNO_NAME[turno], esc(quienes(e)) + " · " + S.horaIso(e.fin), `<span class="pill ${full ? "ok" : "run"}">${full ? S.notaTxt(c.nota) : c.rated + "/" + c.total + " calificadas"}</span>`, `data-pgal="${e.id}"`);
   };
     const ap = T.entregas.filter((e) => e.turno === "apertura").map((e) => S.minOf(e.inicio, j)).sort((a, b) => a - b)[0];
     const ci = T.entregas.filter((e) => e.turno === "cierre").map((e) => S.minOf(e.inicio, j)).sort((a, b) => a - b)[0];
@@ -900,7 +904,7 @@ function serieSheet(lista) {
       if (i >= lista.length) { box.innerHTML = `<div style="display:grid;justify-items:center;gap:8px;text-align:center;padding:10px 0"><div class="ckc" style="width:64px;height:64px;border-radius:50%;background:var(--ok);display:grid;place-items:center;color:var(--onc)">${I.check}</div><h2>¡Listo!</h2><span class="mu">Calificaste ${hechas} foto${hechas === 1 ? "" : "s"}.</span><button class="btn honey block" data-a="fin">Cerrar</button></div>`; $("[data-a=fin]", box).onclick = () => { close(); renderMain(); }; if (hechas) confetti(50); return; }
       const x = lista[i], url = x.k === "r" ? T.urls[x.d.foto] : T.urls[x.e.fotos[x.sl.key]];
       const tt = x.k === "r" ? (S.RUTINA.find((r) => r.id === x.d.task_id)?.t || "") : S.TURNO_NAME[x.e.turno] + " " + S.AREA_NAME[x.e.area] + " · " + (x.sl.multi ? x.sl.label : x.sl.task.t);
-      const who = x.k === "r" ? x.d.nombre + " · " + S.horaIso(x.d.at) : x.e.nombre;
+      const who = x.k === "r" ? x.d.nombre + " · " + S.horaIso(x.d.at) : quienes(x.e);
       box.innerHTML = `<div style="display:grid;gap:10px"><div style="display:flex;justify-content:space-between;align-items:center"><b>${esc(tt)}</b><span class="mu xs">${i + 1} / ${lista.length}</span></div><span class="mu sm" style="margin-top:-6px">${esc(who)}</span>
         <img class="view" alt="" src="${esc(url)}">${rateBtns(null, "sn")}<textarea id="sc2" maxlength="300" placeholder="Comentario (opcional)"></textarea>
         <div style="display:flex;gap:8px"><button class="btn lt" style="flex:1" data-a="skip">Saltar</button><button class="btn lt" style="flex:1" data-a="fin">Terminar</button></div></div>`;
@@ -931,7 +935,7 @@ function salirSheet() {
       const pc = st.tablero ? porCalificar(st.tablero).length : T.rutina.filter((d) => !d.nota && !d.anulado).length;
       stats.push([sx.pct == null ? "—" : sx.pct + "%", "a tiempo", "g"], [sx.red, "atrasada" + (sx.red === 1 ? "" : "s"), sx.red ? "r" : "g"], [pc, "por calificar", pc ? "y" : "g"]);
       if (ini == null && now < S.CUT_MIN) P("y", I.play, "La rutina no se ha iniciado", T.inicio?.prog != null ? "Se inicia sola a las " + S.fmtMin(T.inicio.prog) : "Hoy no tiene hora programada");
-      (T.entregas || []).filter((e) => e.estado === "entregado" && S.califEntrega(e).rated < S.califEntrega(e).total).forEach((e) => P("y", I.box, S.TURNO_NAME[e.turno] + " de " + S.AREA_NAME[e.area].toLowerCase() + " sin calificar", e.nombre + " · entregó " + S.horaIso(e.fin)));
+      (T.entregas || []).filter((e) => e.estado === "entregado" && S.califEntrega(e).rated < S.califEntrega(e).total).forEach((e) => P("y", I.box, S.TURNO_NAME[e.turno] + " de " + S.AREA_NAME[e.area].toLowerCase() + " sin calificar", quienes(e) + " · entregó " + S.horaIso(e.fin)));
       all.filter((a) => a.rep && !a.rep.vencido).forEach((a) => P("r", "🔁", "Repetir: " + a.r.t, "Vence " + S.fmtMin(a.rep.until)));
     }
   } else if (st.hoy) {
@@ -1085,18 +1089,20 @@ function viewEntregas() {
   const turnoBtn = (t, a) => {
     if (!puede(t, a)) return "";
     const has = S.tasksOf(t, a).length > 0, tot = S.slots(a, t).length;
-    const mine = list.filter((e) => e.area === a && e.turno === t && e.emp_id === emp.id).sort((x, y) => (x.inicio < y.inicio ? 1 : -1))[0];
-    const otro = list.filter((e) => e.area === a && e.turno === t && e.estado === "entregado" && e.emp_id !== emp.id)[0];
+    const mine = list.filter((e) => e.area === a && e.turno === t && S.esParticipante(e, emp.id)).sort((x, y) => (x.inicio < y.inicio ? 1 : -1))[0];
+    const otro = list.filter((e) => e.area === a && e.turno === t && e.estado === "entregado" && !S.esParticipante(e, emp.id))[0];
+    const abierta = !mine && list.filter((e) => e.area === a && e.turno === t && e.estado === "en_curso").sort((x, y) => (x.inicio < y.inicio ? -1 : 1))[0];
     const n = mine ? S.countDone(mine) : 0, pct = tot ? Math.round((n / tot) * 100) : 0, c = mine ? S.califEntrega(mine) : null, rp = mine ? S.pendRepetir(mine) : 0;
     let est, cls, cta;
     if (!has) { est = "Lista por definir"; cls = "off"; cta = "Próximamente"; }
     else if (rp) { est = "🔁 Repetir " + rp + " foto" + (rp > 1 ? "s" : ""); cls = "rep"; cta = "Corregir"; }
     else if (mine?.estado === "entregado") { est = "Entregado " + S.horaIso(mine.fin) + (c.nota ? " · " + S.notaTxt(c.nota) : ""); cls = "done"; cta = "Ver"; }
     else if (mine) { est = n + " de " + tot + " fotos"; cls = "run"; cta = "Continuar"; }
+    else if (abierta) { const na = S.countDone(abierta); est = "En curso · la inició " + abierta.nombre + " · " + na + "/" + tot; cls = "join"; cta = "Colaborar"; }
     else { est = otro ? "Ya la entregó " + otro.nombre : tot + " fotos"; cls = "new"; cta = "Empezar"; }
     return `<button class="tbtn ${cls}${toca === t && cls !== "done" && cls !== "off" ? " toca" : ""}" data-t="${t}" data-a="${a}" ${has ? "" : "disabled"}>
-      <span class="tri" style="--p:${cls === "done" ? 100 : pct}"><span>${cls === "done" ? I.check : t === "cierre" ? I.moon : I.sun}</span></span>
-      <span class="ttx"><span class="tg">${S.TURNO_NAME[t]}</span><b>${esc(est)}</b>${cls === "run" ? `<span class="bar"><i style="width:${pct}%"></i></span>` : ""}</span>
+      <span class="tri" style="--p:${cls === "done" ? 100 : cls === "join" ? Math.round((S.countDone(abierta) / (tot || 1)) * 100) : pct}"><span>${cls === "done" ? I.check : cls === "join" ? "🤝" : t === "cierre" ? I.moon : I.sun}</span></span>
+      <span class="ttx"><span class="tg">${S.TURNO_NAME[t]}</span><b>${esc(est)}</b>${cls === "run" ? `<span class="bar"><i style="width:${pct}%"></i></span>` : ""}${(cls === "run" || cls === "done") && mine && S.participantes(mine).length > 1 ? `<span class="tcol">👥 ${esc(S.nombresTxt(S.participantes(mine)))}</span>` : ""}</span>
       <span class="tcta">${cta}${has ? I.right : ""}</span></button>`;
   };
   return `<div class="sect"><h2>Entregas de hoy</h2>${toca ? `<span class="pill run">Toca ${S.TURNO_NAME[toca].toLowerCase()}</span>` : ""}</div>
@@ -1110,14 +1116,18 @@ function viewEntregas() {
 }
 async function openEntrega(area, turno) {
   toast("Abriendo…", 8000);
-  try { const r = await api("entrega_iniciar", { area, turno }); $("#toast").hidden = true; st.ent = r.entrega; st.entUrls = r.urls || {}; window.scrollTo(0, 0); renderMain(); }
+  try {
+    const r = await api("entrega_iniciar", { area, turno }); $("#toast").hidden = true; st.ent = r.entrega; st.entUrls = r.urls || {}; window.scrollTo(0, 0); renderMain();
+    if (r.entrega.emp_id !== st.me.emp.id && S.countDone(r.entrega) < S.slots(area, turno).length) toast("🤝 Te uniste a la entrega de " + r.entrega.nombre + ". Suban fotos los dos.", 4000);
+  }
   catch (e) { toast(e.message); }
 }
 function viewChecklist() {
   const e = st.ent, f = e.fotos || {}, locked = e.estado === "entregado";
   const ss = S.slots(e.area, e.turno), tot = ss.length, n = S.countDone(e);
   let h = `<div class="backbar"><button class="ico" data-a="back" aria-label="Volver">${I.left}</button><div style="flex:1"><span class="mu xs" style="font-weight:800;letter-spacing:.1em;text-transform:uppercase">${S.TURNO_NAME[e.turno]}</span><h1 class="h">${S.AREA_NAME[e.area]}</h1></div><span class="pill ${n === tot ? "ok" : "run"}">${n}/${tot}</span></div>
-    <div class="pad" style="margin-bottom:10px"><div class="bar"><i style="width:${(n / tot) * 100}%"></i></div><p class="mu xs" style="margin:6px 0 0">${locked ? "Entregado a las " + S.horaIso(e.fin) : "Toca un recuadro para tomar la foto. Toca una foto para verla, cambiarla o eliminarla."}</p></div>`;
+    <div class="pad" style="margin-bottom:10px"><div class="bar"><i style="width:${(n / tot) * 100}%"></i></div><p class="mu xs" style="margin:6px 0 0">${locked ? "Entregado a las " + S.horaIso(e.fin) + (e.entrego_por && S.participantes(e).length > 1 ? " por " + esc(e.entrego_por) : "") : "Toca un recuadro para tomar la foto. Toca una foto para verla, cambiarla o eliminarla."}</p>
+    ${colabChip(e, locked)}</div>`;
   const reps = Object.entries(e.repetir || {});
   if (reps.length) h += `<div class="repbox" style="margin:0 14px 10px"><b>🔁 Tu supervisor pidió repetir ${reps.length} foto${reps.length > 1 ? "s" : ""}</b>${reps.map(([k, v]) => { const s = ss.find((x) => x.key === k); return `<span class="sm">• ${esc(s ? s.task.t + (s.multi ? " · " + s.label : "") : k)}: ${esc(v.txt)} — ${esc(v.por)}</span>`; }).join("")}<span class="mu xs">Toma la foto de nuevo y vuelve a entregar.</span></div>`;
   h += S.tasksOf(e.turno, e.area).map((t, ti) => {
@@ -1127,12 +1137,35 @@ function viewChecklist() {
       if (st.busy[s.key]) return `<div class="slot busy"><div class="spin"></div></div>`;
       const rp = (e.repetir || {})[s.key];
       if (p && rp) return `<button class="slot has rep" data-shot="${s.key}" aria-label="Repetir foto ${esc(s.multi ? s.label : t.t)}">${url ? `<img alt="" loading="lazy" src="${esc(url)}" style="opacity:.55">` : ""}<span class="rtag">🔁 Repetir</span><span class="cap">${esc(rp.txt)}</span></button>`;
-      if (p) return `<button class="slot has" data-view="${s.key}" aria-label="Ver foto ${esc(s.multi ? s.label : t.t)}">${url ? `<img alt="" loading="lazy" src="${esc(url)}">` : `<div class="spin"></div>`}<span class="ck">✓</span>${s.multi ? `<span class="cap">${esc(s.label)}</span>` : ""}</button>`;
+      const au = p && S.participantes(e).length > 1 ? S.autorFoto(e, s.key) : null, ajena = au && au.id !== st.me.emp?.id;
+      if (p) return `<button class="slot has${ajena ? " ajena" : ""}" data-view="${s.key}" aria-label="Ver foto ${esc(s.multi ? s.label : t.t)}">${url ? `<img alt="" loading="lazy" src="${esc(url)}">` : `<div class="spin"></div>`}<span class="ck">✓</span>${au ? `<span class="por">${esc(ajena ? primerNombre(au.nombre) : "Tú")}</span>` : ""}${s.multi ? `<span class="cap">${esc(s.label)}</span>` : ""}</button>`;
       return `<button class="slot" data-shot="${s.key}" ${locked ? "disabled" : ""}><span class="add">${I.cam}${esc(s.multi ? s.label : "Tomar foto")}</span></button>`;
     }).join("")}</div></section>`;
   }).join("");
-  return h;
+  return h + `<div aria-hidden="true" style="height:84px"></div>`;
 }
+function colabChip(e, locked) {
+  const pp = S.participantes(e); if (pp.length < 2 && locked) return "";
+  const cnt = {}; Object.keys(e.fotos || {}).forEach((k) => { const a = S.autorFoto(e, k); if (a) cnt[a.id] = (cnt[a.id] || 0) + 1; });
+  return `<div class="colab"><span class="cav">${pp.slice(0, 4).map((p) => `<i title="${esc(p.nombre)}">${esc(primerNombre(p.nombre).slice(0, 1).toUpperCase())}</i>`).join("")}</span><span class="xs">${pp.length > 1 ? `<b>${pp.length} colaborando</b> · ${pp.map((p) => esc(primerNombre(p.nombre)) + " " + (cnt[p.id] || 0)).join(" · ")}` : `<b>Iniciada por ti</b> · si un compañero entra, verá “Colaborar” y podrá subir fotos aquí mismo.`}</span>${!locked ? `<span class="live" title="Se actualiza sola"></span>` : ""}</div>`;
+}
+/* Mientras la lista está abierta, se refresca sola para ver las fotos de los compañeros. */
+let entPoll = 0;
+setInterval(async () => {
+  const e = st.ent;
+  if (!e || e.estado === "entregado" || !st.token || document.hidden || $(".cam") || $(".sheet-bg") || Object.keys(st.busy || {}).length || Date.now() - entPoll < 9000) return;
+  entPoll = Date.now();
+  try {
+    const r = await api("entrega_ver", { id: e.id });
+    if (!st.ent || st.ent.id !== e.id || $(".cam") || $(".sheet-bg")) return;
+    const firma = (x) => JSON.stringify([x.estado, x.fotos, x.colab, x.repetir]);
+    if (firma(r.entrega) === firma(st.ent)) return;
+    const antes = S.countDone(st.ent); st.ent = r.entrega; st.entUrls = { ...st.entUrls, ...(r.urls || {}) }; ponEntrega(r.entrega);
+    const y = window.scrollY; renderMain(); window.scrollTo(0, y);
+    if (r.entrega.estado === "entregado") toast("✅ " + (r.entrega.entrego_por || "Tu compañero") + " entregó la lista.", 4000);
+    else if (S.countDone(r.entrega) > antes) vibrate(15);
+  } catch {}
+}, 3000);
 function stickyEntrega() {
   const e = st.ent; if (!e) return;
   const tot = S.slots(e.area, e.turno).length, n = S.countDone(e), locked = e.estado === "entregado", rp = S.pendRepetir(e);
@@ -1152,8 +1185,10 @@ function shotEntrega(key) {
   } });
 }
 function viewEntregaPhoto(key) {
-  const e = st.ent, s = S.slots(e.area, e.turno).find((x) => x.key === key), url = st.entUrls[e.fotos[key]], locked = e.estado === "entregado";
-  sheet(`${url ? `<img class="view" alt="" src="${esc(url)}">` : ""}<h2>${esc(s.task.t)}</h2>${s.multi ? `<span class="mu">${esc(s.label)}</span>` : ""}
+  const e = st.ent, s = S.slots(e.area, e.turno).find((x) => x.key === key), url = st.entUrls[e.fotos[key]];
+  const au = S.autorFoto(e, key), ajena = au && au.id !== st.me.emp?.id && !st.me.emp?.ver, locked = e.estado === "entregado" || ajena;
+  sheet(`${url ? `<img class="view" alt="" src="${esc(url)}">` : ""}<h2>${esc(s.task.t)}</h2>${s.multi ? `<span class="mu">${esc(s.label)}</span>` : ""}${au && S.participantes(e).length > 1 ? `<span class="mu sm">📸 Foto de ${esc(au.nombre)}</span>` : ""}
+    ${ajena && e.estado !== "entregado" ? `<span class="mu xs">Solo ${esc(primerNombre(au.nombre))} o un supervisor puede cambiar o borrar esta foto.</span>` : ""}
     ${locked ? `<button class="btn lt block" data-a="no">Cerrar</button>` : `<button class="btn honey block" data-a="chg">${I.cam} Cambiar foto</button><button class="btn danger block" data-a="del">${I.trash} Eliminar foto</button><button class="btn lt block" data-a="no">Cerrar</button>`}`, (sh, close) => {
     $("[data-a=no]", sh).onclick = close;
     if (locked) return;
@@ -1176,7 +1211,7 @@ async function entregar() {
 function entregaDoneSheet(e, fresh) {
   const txt = S.resumenEntrega(e);
   let t = fresh ? setTimeout(() => { close(); logout(); }, 30000) : null, close;
-  close = sheet(`${fresh ? `<div style="display:grid;justify-items:center;gap:6px;text-align:center"><div class="ckc" style="width:64px;height:64px;border-radius:50%;background:var(--ok);display:grid;place-items:center;color:var(--onc)">${I.check}</div><h2>Turno entregado</h2><span class="mu">Gracias, ${esc(e.nombre)}. Ya puedes irte a descansar.</span></div>` : `<h2>Resumen de la entrega</h2>`}
+  close = sheet(`${fresh ? `<div style="display:grid;justify-items:center;gap:6px;text-align:center"><div class="ckc" style="width:64px;height:64px;border-radius:50%;background:var(--ok);display:grid;place-items:center;color:var(--onc)">${I.check}</div><h2>Turno entregado</h2><span class="mu">Gracias, ${esc(primerNombre(st.me.emp?.nombre || e.nombre))}${S.participantes(e).length > 1 ? " y equipo" : ""}. Ya puedes irte a descansar.</span></div>` : `<h2>Resumen de la entrega</h2>`}
     <a class="btn honey block" href="${esc(waLink(txt))}" target="_blank" rel="noopener">${I.wa} Enviar por WhatsApp</a>
     <button class="btn lt block" data-a="copy">Copiar texto</button>
     ${fresh ? `<button class="btn block" data-a="fin">Terminar y cerrar sesión</button><span class="mu xs" style="text-align:center">Tu sesión se cerrará sola en 30 segundos.</span>` : `<button class="btn lt block" data-a="no">Cerrar</button>`}`, (s, c) => {
@@ -1273,7 +1308,7 @@ function viewRegistros() {
     h += D.entregas.length ? D.entregas.map((e, idx) => {
       const ss = S.slots(e.area, e.turno), f = e.fotos || {}, n = S.countDone(e), cal = e.calif || {}, c = S.califEntrega(e), rep = e.repetir || {};
       const first = ss.find((s) => f[s.key] && !(cal[s.key] && cal[s.key].n)) || ss.find((s) => f[s.key]);
-      return `<section class="card" style="margin:0 14px 10px"><div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start"><div><b style="font-size:15px">${S.TURNO_NAME[e.turno]} · ${S.AREA_NAME[e.area]}</b><div class="mu xs">${esc(e.nombre)} · inició ${S.horaIso(e.inicio)}${e.estado === "entregado" ? " · entregó " + S.horaIso(e.fin) : ""} · ${n}/${ss.length}</div></div><span class="pill ${e.estado === "entregado" ? "ok" : "run"}">${e.estado === "entregado" ? "Entregado" : S.pendRepetir(e) ? "🔁 Repitiendo" : "En curso"}</span></div>
+      return `<section class="card" style="margin:0 14px 10px"><div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start"><div><b style="font-size:15px">${S.TURNO_NAME[e.turno]} · ${S.AREA_NAME[e.area]}</b><div class="mu xs">${esc(quienes(e))} · inició ${S.horaIso(e.inicio)}${e.estado === "entregado" ? " · entregó " + S.horaIso(e.fin) : ""} · ${n}/${ss.length}</div></div><span class="pill ${e.estado === "entregado" ? "ok" : "run"}">${e.estado === "entregado" ? "Entregado" : S.pendRepetir(e) ? "🔁 Repitiendo" : "En curso"}</span></div>
         <div style="display:flex;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap">${c.nota ? `<span style="font:400 22px/1 var(--fd)">${S.NOTAS[c.nota][0]} ${S.NOTAS[c.nota][1]}</span><span class="mu xs">${c.avg.toFixed(1)} · ${c.rated}/${c.total} calificadas</span>` : `<span class="mu sm">Sin calificar · ${c.total} fotos</span>`}</div>
         ${e.nota_general ? `<div class="cmt" style="margin-top:8px"><b>Comentario general · ${esc(e.nota_por || "")}</b>${esc(e.nota_general)}</div>` : ""}
         <div class="thumbs">${ss.map((s) => { const p = f[s.key], url = p && D.urls[p], cap = s.multi ? s.label : s.task.t, cn = cal[s.key] && cal[s.key].n; return url ? `<button class="${rep[s.key] ? "rb-rep" : ""}" style="${rep[s.key] ? "outline:2px solid var(--red)" : ""}" data-gal="${e.id}" data-key="${s.key}" aria-label="Calificar ${esc(cap)}"><img alt="" loading="lazy" src="${esc(url)}">${cn ? `<span class="nb">${S.NOTAS[cn][0]}</span>` : rep[s.key] ? `<span class="nb">🔁</span>` : ""}<span class="cap">${esc(cap)}</span></button>` : `<div class="miss">Falta: ${esc(cap)}</div>`; }).join("")}</div>

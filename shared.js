@@ -28,7 +28,9 @@ export const TASKS = {
       { id: "c10", t: "Cámara de refrigeración trapeada y en orden", p: ["Estante 1 en orden", "Estante 2 en orden", "Piso trapeado", "Área de masas", "Hawaianas limpias"] },
       { id: "c11", t: "Make limpia" },
       { id: "c12", t: "Área de laminado limpia" },
-      { id: "c13", t: "Puerta entre salón y cocina limpia", p: ["Parte frontal", "Parte trasera"] }
+      { id: "c13", t: "Puerta entre salón y cocina limpia", p: ["Parte frontal", "Parte trasera"] },
+      { id: "c14", t: "Comedor de empleados limpio y trapeado" },
+      { id: "c15", t: "Carritos limpios" }
     ],
     salon: [
       { id: "s1", t: "Baños limpios y sin botes de basura", p: ["Baño de chicos", "Baño de chicas", "Lavabo de chicos", "Lavabo de chicas"] },
@@ -111,6 +113,16 @@ export function slots(area, turno) {
   });
   return out;
 }
+/* Entregas compartidas: quiénes participaron (el que la abrió + colaboradores), y quién tomó cada foto. */
+export function participantes(e) {
+  const out = [], seen = {};
+  const add = (id, nombre) => { if (!id || seen[id]) return; seen[id] = 1; out.push({ id, nombre: nombre || "" }); };
+  if (e) { add(e.emp_id, e.nombre); (e.colab || []).forEach((c) => c && add(c.id, c.nombre)); Object.values(e.foto_por || {}).forEach((c) => c && add(c.id, c.nombre)); }
+  return out;
+}
+export function esParticipante(e, id) { return !!(e && id && (e.emp_id === id || (e.colab || []).some((c) => c && c.id === id))); }
+export function autorFoto(e, key) { const q = e && e.foto_por && e.foto_por[key]; return q ? q : e && e.fotos && e.fotos[key] ? { id: e.emp_id, nombre: e.nombre } : null; }
+export function nombresTxt(pp) { const n = pp.map((p) => p.nombre); return n.length <= 1 ? n.join("") : n.slice(0, -1).join(", ") + " y " + n[n.length - 1]; }
 export function countDone(e) { const f = (e && e.fotos) || {}; return slots(e.area, e.turno).filter((s) => f[s.key]).length; }
 export function pendRepetir(e) { return Object.keys((e && e.repetir) || {}).length; }
 /* Calificación general de una entrega: promedio de las fotos calificadas. */
@@ -244,7 +256,7 @@ export function resumenEntrega(e) {
     return (done ? "✅ " : "❌ ") + t.t + extra;
   });
   const c = califEntrega(e);
-  const head = ["*Entrega de " + TURNO_NAME[e.turno].toLowerCase() + "*", "Bee's Pizza Sullivan · " + AREA_NAME[e.area], "📅 " + fechaLarga(e.fecha), "👤 " + e.nombre,
+  const head = ["*Entrega de " + TURNO_NAME[e.turno].toLowerCase() + "*", "Bee's Pizza Sullivan · " + AREA_NAME[e.area], "📅 " + fechaLarga(e.fecha), (participantes(e).length > 1 ? "👥 " + nombresTxt(participantes(e)) + " (inició " + e.nombre + ")" : "👤 " + e.nombre),
     "🕒 Inició " + horaIso(e.inicio) + (e.estado === "entregado" ? " · Entregó " + horaIso(e.fin) : " · ⏳ En curso"),
     "📋 " + ok + "/" + tasks.length + " tareas · " + countDone(e) + "/" + ss.length + " fotos"];
   if (c.nota) head.push("⭐ Calificación: " + notaTxt(c.nota) + " (" + c.avg.toFixed(1) + ") · " + c.rated + "/" + c.total + " fotos calificadas");
@@ -331,10 +343,18 @@ export function puntosSemana(dias, entregas, fotos) {
   const t = {};
   const P = (id, nombre) => (t[id] = t[id] || { id, nombre, pts: 0, ok: 0, late: 0, rep: 0, ent: 0, notas: [] });
   dias.forEach((pp) => Object.entries(pp).forEach(([id, x]) => { const p = P(id, x.nombre); p.ok += x.ok; p.late += x.late; p.rep += x.rep; p.notas.push(...x.notas); }));
-  (entregas || []).forEach((e) => { if (!e.emp_id || e.estado !== "entregado") return; const p = P(e.emp_id, e.nombre); p.ent++; p.pts += 5; const c = califEntrega(e); if (c.nota) p.pts += NPTS[c.nota] * 2; });
+  // Entregas: 5 pts + calificación×2, repartidos entre quienes participaron según cuántas fotos subió cada uno.
+  (entregas || []).forEach((e) => {
+    if (!e.emp_id || e.estado !== "entregado") return;
+    const c = califEntrega(e), tot = 5 + (c.nota ? NPTS[c.nota] * 2 : 0);
+    const cuenta = {}, nom = {}; let n = 0;
+    Object.keys(e.fotos || {}).forEach((k) => { const a = autorFoto(e, k); if (!a) return; cuenta[a.id] = (cuenta[a.id] || 0) + 1; nom[a.id] = a.nombre; n++; });
+    if (!n) { cuenta[e.emp_id] = 1; nom[e.emp_id] = e.nombre; n = 1; }
+    Object.entries(cuenta).forEach(([id, k]) => { const p = P(id, nom[id] || e.nombre); p.ent++; p.pts += (tot * k) / n; });
+  });
   // Fotos de pedidos: a tiempo +2, tarde +1, y su calificación como en las entregas. Supervisores y administrador no compiten.
   (fotos || []).forEach((f) => { if (!f.emp_id || f.jefe) return; const p = P(f.emp_id, f.nombre); p.fot = (p.fot || 0) + 1; p.pts += f.min_desp != null && f.min_desp <= FOTO_MIN ? 2 : 1; if (f.nota) p.pts += NPTS[f.nota] * 2; });
-  Object.values(t).forEach((p) => { p.pts += p.ok * 3 + p.late - p.rep * 2 + p.notas.reduce((a, n) => a + NPTS[n], 0); const c = p.notas.length ? p.notas.reduce((a, b) => a + b, 0) / p.notas.length : null; p.nota = notaDe(c); delete p.notas; });
+  Object.values(t).forEach((p) => { p.pts += p.ok * 3 + p.late - p.rep * 2 + p.notas.reduce((a, n) => a + NPTS[n], 0); const c = p.notas.length ? p.notas.reduce((a, b) => a + b, 0) / p.notas.length : null; p.nota = notaDe(c); p.pts = Math.round(p.pts); delete p.notas; });
   return Object.values(t).sort((a, b) => b.pts - a.pts || b.ok - a.ok);
 }
 /* Racha: días seguidos (hacia atrás) en que la persona registró rutina sin tardes ni repeticiones. Los días sin registros no cuentan ni la rompen. */

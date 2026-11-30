@@ -143,16 +143,31 @@ async function repPendientes(j: string, taskId?: string) {
   return anul.filter((a: any) => !cubiertas.has(a.id)).sort((a: any, b: any) => (a.rep_at < b.rep_at ? -1 : 1));
 }
 
+/* Entregas donde participa una persona: la abrió o colabora. */
+async function misEntregas(id: string, desde: string, cols: string) {
+  const [{ data: a }, { data: c }] = await Promise.all([
+    sb.from("entregas").select(cols).eq("emp_id", id).gte("fecha", desde),
+    sb.from("entregas").select(cols).filter("colab", "cs", JSON.stringify([{ id }])).gte("fecha", desde),
+  ]);
+  const vistos = new Set(), out: any[] = [];
+  [...(a || []), ...(c || [])].forEach((x: any) => { if (!vistos.has(x.id)) { vistos.add(x.id); out.push(x); } });
+  return out;
+}
+const yo = (ses: any) => ({ id: ses.emp.id, nombre: ses.emp.nombre });
+const puedeEditar = (e: any, ses: any) => !!ses.emp && (S.esParticipante(e, ses.emp.id) || !!ses.emp.ver);
+async function avisaParticipantes(e: any, payload: { title: string; body: string; tag?: string }) {
+  await Promise.all(S.participantes(e).map((p: any) => notifyEmp(p.id, payload)));
+}
 async function retrosNuevas(empId: string) {
   const desde = S.addDays(S.jornadaOf(Date.now()), -13);
   const [{ data: e }, { data: rut }, { data: ent }] = await Promise.all([
     sb.from("empleados").select("retro_visto").eq("id", empId).maybeSingle(),
     sb.from("rutina").select("cal_at,rep_at").eq("emp_id", empId).gte("fecha", desde).or("nota.not.is.null,coment.not.is.null,anulado.eq.true"),
-    sb.from("entregas").select("calif,nota_at").eq("emp_id", empId).gte("fecha", desde),
+    misEntregas(empId, desde, "id,emp_id,nombre,fotos,foto_por,calif,nota_at").then((data) => ({ data })),
   ]);
   const v = e?.retro_visto || "";
   let n = (rut || []).filter((r: any) => (r.cal_at || "") > v || (r.rep_at || "") > v).length;
-  (ent || []).forEach((x: any) => { if ((x.nota_at || "") > v) n++; Object.values(x.calif || {}).forEach((c: any) => { if (c && (c.at || "") > v) n++; }); });
+  (ent || []).forEach((x: any) => { if ((x.nota_at || "") > v) n++; Object.entries(x.calif || {}).forEach(([k, c]: any) => { if (c && (c.at || "") > v && S.autorFoto(x, k)?.id === empId) n++; }); });
   const { data: pf } = await sb.from("pedido_fotos").select("cal_at").eq("emp_id", empId).gte("fecha", desde).not("cal_at", "is", null);
   n += (pf || []).filter((x: any) => (x.cal_at || "") > v).length;
   return n;
@@ -260,7 +275,7 @@ const handlers: Record<string, (b: Body, req: Request) => Promise<unknown>> = {
       sb.from("rutina").select(RUT_COLS).eq("fecha", j).order("at"),
     ]);
     const mine = (rut || []).filter((r: any) => ses.emp && r.emp_id === ses.emp.id).map((r: any) => r.foto);
-    const myEnt = (ent || []).filter((e: any) => ses.emp && e.emp_id === ses.emp.id).flatMap(entregaFotos);
+    const myEnt = (ent || []).filter((e: any) => ses.emp && S.esParticipante(e, ses.emp.id)).flatMap(entregaFotos);
     const { data: eq } = await sb.from("empleados").select("id,nombre");
     const ini = await inicioInfo(j, S.nowMinFor(j));
     return { fecha: j, ahora: Date.now(), entregas: ent || [], rutina: rut || [], urls: await signed(ses.jefe ? [...(rut || []).map((r: any) => r.foto), ...(ent || []).flatMap(entregaFotos)] : [...mine, ...myEnt]), emp: publicEmp(ses.emp), nombre: ses.nombre, equipo: Object.fromEntries((eq || []).map((x: any) => [x.id, x.nombre])), inicio: ini, retros_nuevas: ses.emp ? await retrosNuevas(ses.emp.id) : 0, turnos: await turnosCfg() };
@@ -274,10 +289,29 @@ const handlers: Record<string, (b: Body, req: Request) => Promise<unknown>> = {
     if (!ses.emp.ver && (!ses.emp.areas.includes(area) || !ses.emp.turnos.includes(turno))) throw new HttpErr(403, "No tienes habilitada esta entrega.");
     if (!S.tasksOf(turno, area).length) throw new HttpErr(400, "Esta lista aún no está lista.");
     const j = S.jornadaOf(Date.now());
-    const { data: open } = await sb.from("entregas").select("*").eq("fecha", j).eq("area", area).eq("turno", turno).eq("emp_id", ses.emp.id).eq("estado", "en_curso").maybeSingle();
-    if (open) return { entrega: open, urls: await signed(entregaFotos(open)) };
-    const { data, error } = await sb.from("entregas").insert({ fecha: j, area, turno, emp_id: ses.emp.id, nombre: ses.emp.nombre, total: S.slots(area, turno).length }).select("*").single();
-    if (error) throw error;
+    // Entrega compartida: si alguien ya la abrió, se une como colaborador.
+    const { data: abiertas } = await sb.from("entregas").select("*").eq("fecha", j).eq("area", area).eq("turno", turno).eq("estado", "en_curso").order("inicio");
+    const open = (abiertas || [])[0];
+    if (open) {
+      if (S.esParticipante(open, ses.emp.id)) return { entrega: open, urls: await signed(entregaFotos(open)) };
+      const { data: rows, error } = await sb.rpc("entrega_unir", { p_id: open.id, p_quien: yo(ses) });
+      if (error) throw error;
+      const upd = rows?.[0] || open;
+      if (upd.emp_id !== ses.emp.id) await notifyEmp(upd.emp_id, { title: "🤝 " + ses.emp.nombre + " se unió a tu " + S.TURNO_NAME[turno].toLowerCase(), body: S.AREA_NAME[area] + " · " + S.countDone(upd) + "/" + S.slots(area, turno).length + " fotos. Ya pueden subir fotos los dos.", tag: "colab-" + upd.id });
+      return { entrega: upd, urls: await signed(entregaFotos(upd)) };
+    }
+    const { data, error } = await sb.from("entregas").insert({ fecha: j, area, turno, emp_id: ses.emp.id, nombre: ses.emp.nombre, total: S.slots(area, turno).length, colab: [yo(ses)] }).select("*").single();
+    if (error) {
+      // Otro la abrió al mismo segundo: unirse a esa.
+      const { data: otra } = await sb.from("entregas").select("*").eq("fecha", j).eq("area", area).eq("turno", turno).eq("estado", "en_curso").order("inicio").limit(1).maybeSingle();
+      if (!otra) throw error;
+      const { data: rows } = await sb.rpc("entrega_unir", { p_id: otra.id, p_quien: yo(ses) });
+      return { entrega: rows?.[0] || otra, urls: await signed(entregaFotos(otra)) };
+    }
+    // Aviso a los compañeros del área y turno que estén en horario.
+    const [{ data: comp }, turnos] = await Promise.all([sb.from("empleados").select("id,areas,turnos,ver,horario").contains("areas", [area]).contains("turnos", [turno]).neq("id", ses.emp.id), turnosCfg()]);
+    const cm = relojMin();
+    await Promise.all((comp || []).filter((x: any) => !x.ver && S.enHorario(x.horario, turnos, cm)).map((x: any) => notifyEmp(x.id, { title: "🧽 " + S.TURNO_NAME[turno] + " de " + S.AREA_NAME[area] + " en curso", body: ses.emp.nombre + " la inició. Entra a Entregas y toca Colaborar para subir fotos.", tag: "ent-ini-" + data.id })));
     return { entrega: data, urls: {} };
   },
 
@@ -285,19 +319,21 @@ const handlers: Record<string, (b: Body, req: Request) => Promise<unknown>> = {
     const ses = await getSession(b.token);
     const { data: e } = await sb.from("entregas").select("*").eq("id", b.id).maybeSingle();
     if (!e) throw new HttpErr(404, "Esta entrega ya no existe.");
-    if (!ses.jefe && e.emp_id !== ses.emp?.id) throw new HttpErr(403, "No puedes ver esta entrega.");
+    if (!ses.jefe && !S.esParticipante(e, ses.emp?.id)) throw new HttpErr(403, "No puedes ver esta entrega.");
     return { entrega: e, urls: await signed(entregaFotos(e)) };
   },
 
   async entrega_foto(b) {
     const ses = await getSession(b.token);
     const { data: e } = await sb.from("entregas").select("*").eq("id", b.id).maybeSingle();
-    if (!e || e.emp_id !== ses.emp?.id) throw new HttpErr(403, "No puedes editar esta entrega.");
+    if (!e || !puedeEditar(e, ses)) throw new HttpErr(403, "No puedes editar esta entrega.");
     if (e.estado !== "en_curso") throw new HttpErr(409, "Esta entrega ya se entregó.");
     if (!S.slots(e.area, e.turno).some((s: any) => s.key === b.key)) throw new HttpErr(400, "Foto no válida.");
+    const aut = S.autorFoto(e, b.key);
+    if (aut && aut.id !== ses.emp.id && !ses.emp.ver && !e.repetir?.[b.key]) throw new HttpErr(403, "Esta foto la tomó " + aut.nombre + ". Solo esa persona o un supervisor puede cambiarla.");
     const path = await uploadFoto(e.fecha, b.data);
     const old = e.fotos?.[b.key];
-    const { data: rows, error } = await sb.rpc("entrega_set_foto", { p_id: e.id, p_key: b.key, p_path: path });
+    const { data: rows, error } = await sb.rpc("entrega_set_foto2", { p_id: e.id, p_key: b.key, p_path: path, p_quien: yo(ses) });
     const upd = rows?.[0];
     if (error || !upd) { await removeFotos([path]); if (error) throw error; throw new HttpErr(409, "Esta entrega ya se entregó."); }
     if (old && upd.fotos?.[b.key] !== old) await removeFotos([old]);
@@ -307,10 +343,12 @@ const handlers: Record<string, (b: Body, req: Request) => Promise<unknown>> = {
   async entrega_foto_borrar(b) {
     const ses = await getSession(b.token);
     const { data: e } = await sb.from("entregas").select("*").eq("id", b.id).maybeSingle();
-    if (!e || e.emp_id !== ses.emp?.id) throw new HttpErr(403, "No puedes editar esta entrega.");
+    if (!e || !puedeEditar(e, ses)) throw new HttpErr(403, "No puedes editar esta entrega.");
     if (e.estado !== "en_curso") throw new HttpErr(409, "Esta entrega ya se entregó.");
+    const aut = S.autorFoto(e, b.key);
+    if (aut && aut.id !== ses.emp.id && !ses.emp.ver) throw new HttpErr(403, "Esta foto la tomó " + aut.nombre + ". Solo esa persona o un supervisor puede borrarla.");
     const old = e.fotos?.[b.key];
-    const { data: rows, error } = await sb.rpc("entrega_del_foto", { p_id: e.id, p_key: b.key });
+    const { data: rows, error } = await sb.rpc("entrega_del_foto2", { p_id: e.id, p_key: b.key });
     if (error) throw error;
     const upd = rows?.[0];
     if (!upd) throw new HttpErr(409, "Esta entrega ya se entregó.");
@@ -321,15 +359,17 @@ const handlers: Record<string, (b: Body, req: Request) => Promise<unknown>> = {
   async entrega_entregar(b) {
     const ses = await getSession(b.token);
     const { data: e } = await sb.from("entregas").select("*").eq("id", b.id).maybeSingle();
-    if (!e || e.emp_id !== ses.emp?.id) throw new HttpErr(403, "No puedes entregar esta lista.");
+    if (!e || !puedeEditar(e, ses)) throw new HttpErr(403, "No puedes entregar esta lista.");
     if (e.estado === "entregado") return { entrega: e };
     const faltan = S.slots(e.area, e.turno).length - S.countDone(e);
     if (faltan > 0) throw new HttpErr(409, "Faltan " + faltan + " fotos.");
     const rep = S.pendRepetir(e);
     if (rep > 0) throw new HttpErr(409, "Te falta repetir " + rep + " foto" + (rep > 1 ? "s" : "") + ".");
-    const { data: upd, error } = await sb.from("entregas").update({ estado: "entregado", fin: new Date().toISOString() }).eq("id", e.id).select("*").single();
+    const { data: upd, error } = await sb.from("entregas").update({ estado: "entregado", fin: new Date().toISOString(), entrego_por: ses.emp.nombre }).eq("id", e.id).select("*").single();
     if (error) throw error;
-    await notify("jefes", { title: "✅ Entrega de " + S.TURNO_NAME[upd.turno].toLowerCase() + " · " + S.AREA_NAME[upd.area], body: upd.nombre + " entregó a las " + S.horaIso(upd.fin) + " con todas sus fotos.", tag: "entrega-" + upd.id });
+    const pp = S.participantes(upd);
+    await notify("jefes", { title: "✅ Entrega de " + S.TURNO_NAME[upd.turno].toLowerCase() + " · " + S.AREA_NAME[upd.area], body: (pp.length > 1 ? S.nombresTxt(pp) + " entregaron" : upd.nombre + " entregó") + " a las " + S.horaIso(upd.fin) + " con todas sus fotos.", tag: "entrega-" + upd.id });
+    await Promise.all(pp.filter((p: any) => p.id !== ses.emp.id).map((p: any) => notifyEmp(p.id, { title: "✅ " + S.TURNO_NAME[upd.turno] + " de " + S.AREA_NAME[upd.area] + " entregado", body: ses.emp.nombre + " entregó la lista a las " + S.horaIso(upd.fin) + ".", tag: "entrega-" + upd.id })));
     return { entrega: upd };
   },
 
@@ -425,7 +465,7 @@ const handlers: Record<string, (b: Body, req: Request) => Promise<unknown>> = {
     const cal = S.califEntrega(upd);
     if (cal.rated === cal.total && cal.total > 0) {
       const { error: dup } = await sb.from("avisos").insert({ clave: "cal-ent:" + upd.id });
-      if (!dup) await notifyEmp(upd.emp_id, { title: "⭐ Tu " + S.TURNO_NAME[upd.turno].toLowerCase() + " de " + S.AREA_NAME[upd.area] + ": " + S.notaTxt(cal.nota), body: "Calificado por " + quien(ses) + ". Revisa los comentarios en Mi día.", tag: "cal-ent-" + upd.id });
+      if (!dup) await avisaParticipantes(upd, { title: "⭐ Tu " + S.TURNO_NAME[upd.turno].toLowerCase() + " de " + S.AREA_NAME[upd.area] + ": " + S.notaTxt(cal.nota), body: "Calificado por " + quien(ses) + ". Revisa los comentarios en Mi día.", tag: "cal-ent-" + upd.id });
     }
     return { entrega: upd };
   },
@@ -436,7 +476,7 @@ const handlers: Record<string, (b: Body, req: Request) => Promise<unknown>> = {
     const txt = String(b.txt || "").trim().slice(0, 500) || null;
     const { data: upd, error } = await sb.from("entregas").update({ nota_general: txt, nota_por: txt ? quien(ses) : null, nota_at: txt ? new Date().toISOString() : null }).eq("id", b.id).select("*").single();
     if (error || !upd) throw new HttpErr(404, "Esta entrega ya no existe.");
-    if (txt) await notifyEmp(upd.emp_id, { title: "💬 Comentario de tu " + S.TURNO_NAME[upd.turno].toLowerCase(), body: txt + " — " + quien(ses), tag: "com-ent-" + upd.id });
+    if (txt) await avisaParticipantes(upd, { title: "💬 Comentario de tu " + S.TURNO_NAME[upd.turno].toLowerCase(), body: txt + " — " + quien(ses), tag: "com-ent-" + upd.id });
     return { entrega: upd };
   },
 
@@ -454,7 +494,7 @@ const handlers: Record<string, (b: Body, req: Request) => Promise<unknown>> = {
     const { data: rows, error } = await sb.rpc("entrega_set_repetir", { p_id: e.id, p_key: b.key, p_val: { txt, por: quien(ses), at: now } });
     if (error) throw error;
     const s = S.slots(e.area, e.turno).find((x: any) => x.key === b.key);
-    await notifyEmp(e.emp_id, { title: "🔁 Repetir en tu apertura: " + (s?.task.t || "foto"), body: txt + " — " + quien(ses) + ". Toma la foto de nuevo y vuelve a entregar.", tag: "rep-ent-" + e.id });
+    await notifyEmp(S.autorFoto(e, b.key)?.id || e.emp_id, { title: "🔁 Repetir en tu apertura: " + (s?.task.t || "foto"), body: txt + " — " + quien(ses) + ". Toma la foto de nuevo y vuelve a entregar.", tag: "rep-ent-" + e.id });
     return { entrega: rows?.[0] };
   },
 
@@ -553,7 +593,7 @@ const handlers: Record<string, (b: Body, req: Request) => Promise<unknown>> = {
     const desde = S.addDays(S.jornadaOf(Date.now()), -13);
     const [{ data: rut }, { data: ent }, { data: e }] = await Promise.all([
       sb.from("rutina").select(RUT_COLS).eq("emp_id", ses.emp.id).gte("fecha", desde).or("nota.not.is.null,coment.not.is.null,anulado.eq.true").order("at", { ascending: false }),
-      sb.from("entregas").select("*").eq("emp_id", ses.emp.id).gte("fecha", desde).order("inicio", { ascending: false }),
+      misEntregas(ses.emp.id, desde, "*").then((data) => ({ data: data.sort((x: any, y: any) => (x.inicio < y.inicio ? 1 : -1)) })),
       sb.from("empleados").select("retro_visto").eq("id", ses.emp.id).maybeSingle(),
     ]);
     const { data: ped } = await sb.from("pedido_fotos").select("*").eq("emp_id", ses.emp.id).gte("fecha", desde).order("at", { ascending: false });
@@ -572,7 +612,7 @@ const handlers: Record<string, (b: Body, req: Request) => Promise<unknown>> = {
     const hoyJ = S.jornadaOf(Date.now()), lunes = S.lunesDe(hoyJ), lunesAnt = S.addDays(lunes, -7), desde = S.addDays(hoyJ, -30);
     const [{ data: rut }, { data: ent }, hor] = await Promise.all([
       sb.from("rutina").select("id,fecha,task_id,emp_id,nombre,at,nota,anulado,rep_de,rep_at").gte("fecha", desde < lunesAnt ? desde : lunesAnt),
-      sb.from("entregas").select("fecha,emp_id,nombre,estado,area,turno,fotos,calif").gte("fecha", lunesAnt),
+      sb.from("entregas").select("fecha,emp_id,nombre,estado,area,turno,fotos,calif,foto_por,colab").gte("fecha", lunesAnt),
       horarioCfg(),
     ]);
     const { data: pf } = await sb.from("pedido_fotos").select("fecha,emp_id,nombre,jefe,min_desp,nota").gte("fecha", lunesAnt);
