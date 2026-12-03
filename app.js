@@ -1339,9 +1339,11 @@ function entregaDoneSheet(e, fresh) {
   const txt = S.resumenEntrega(e), jefe = !!st.me.jefe, salir = fresh && !jefe;
   let t = salir ? setTimeout(() => { close(); logout(); }, 30000) : null, close;
   close = sheet(`${fresh ? `<div style="display:grid;justify-items:center;gap:6px;text-align:center"><div class="ckc" style="width:64px;height:64px;border-radius:50%;background:var(--ok);display:grid;place-items:center;color:var(--onc)">${I.check}</div><h2>Turno entregado</h2><span class="mu">Gracias, ${esc(primerNombre(st.me.emp?.nombre || st.me.nombre || e.nombre))}${S.participantes(e).length > 1 ? " y equipo" : ""}.${jefe ? "" : " Ya puedes irte a descansar."}</span></div>` : `<h2>Resumen de la entrega</h2>`}
-    <a class="btn honey block" href="${esc(waLink(txt))}" target="_blank" rel="noopener">${I.wa} Enviar por WhatsApp</a>
+    <button class="btn honey block" data-a="share">${I.wa} Enviar fotos por WhatsApp</button>
+    <a class="btn lt block" href="${esc(waLink(txt))}" target="_blank" rel="noopener">${I.wa} Solo el resumen</a>
     <button class="btn lt block" data-a="copy">Copiar texto</button>
     ${salir ? `<button class="btn block" data-a="fin">Terminar y cerrar sesión</button><span class="mu xs" style="text-align:center">Tu sesión se cerrará sola en 30 segundos.</span>` : `<button class="btn lt block" data-a="no">Cerrar</button>`}`, (s, c) => {
+    $("[data-a=share]", s).onclick = (ev) => { if (t) { clearTimeout(t); t = setTimeout(() => { c(); logout(); }, 120000); } compartirFotos(e, st.ent && st.ent.id === e.id ? st.entUrls : {}, ev.currentTarget); };
     $("[data-a=copy]", s).onclick = () => { copy(txt); if (t) { clearTimeout(t); t = setTimeout(() => { c(); logout(); }, 60000); } };
     $("a", s).addEventListener("click", () => { if (t) { clearTimeout(t); t = setTimeout(() => { c(); logout(); }, 60000); } });
     $("[data-a=fin]", s) && ($("[data-a=fin]", s).onclick = () => { clearTimeout(t); c(); logout(); });
@@ -1440,7 +1442,7 @@ function viewRegistros() {
         ${e.nota_general ? `<div class="cmt" style="margin-top:8px"><b>Comentario general · ${esc(e.nota_por || "")}</b>${esc(e.nota_general)}</div>` : ""}
         ${e.recibido ? `<div class="recibe ${e.recibido.ok ? "ok" : "bad"}" style="margin-top:8px">${esc(S.recibidoTxt(e.recibido))}${e.recibido.foto && D.urls[e.recibido.foto] ? ` <a href="${esc(D.urls[e.recibido.foto])}" target="_blank" rel="noopener">Ver foto</a>` : ""}</div>` : ""}
         <div class="thumbs">${ss.map((s) => { const p = f[s.key], url = p && D.urls[p], cap = s.multi ? s.label : s.task.t, cn = cal[s.key] && cal[s.key].n; return url ? `<button class="${rep[s.key] ? "rb-rep" : ""}" style="${rep[s.key] ? "outline:2px solid var(--red)" : ""}" data-gal="${e.id}" data-key="${s.key}" aria-label="Calificar ${esc(cap)}"><img alt="" loading="lazy" src="${esc(url)}">${cn ? `<span class="nb">${S.NOTAS[cn][0]}</span>` : rep[s.key] ? `<span class="nb">🔁</span>` : ""}<span class="cap">${esc(cap)}</span></button>` : S.omitida(e, s.key) ? `<div class="miss">➖ ${esc(s.task.optNo || cap)}</div>` : `<div class="miss">Falta: ${esc(cap)}</div>`; }).join("")}</div>
-        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">${first ? `<button class="btn honey sm" data-gal="${e.id}" data-key="${first.key}">⭐ Calificar</button>` : ""}<button class="btn lt sm" data-gen="${idx}">💬 Comentario general</button><a class="btn lt sm" href="${esc(waLink(S.resumenEntrega(e)))}" target="_blank" rel="noopener">${I.wa} WhatsApp</a><button class="btn lt sm" data-zipent="${idx}" ${n ? "" : "disabled"}>${I.dl} ZIP</button>${st.me.admin ? `<button class="btn danger sm" data-delent="${idx}" aria-label="Borrar entrega">${I.trash}</button>` : ""}</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">${first ? `<button class="btn honey sm" data-gal="${e.id}" data-key="${first.key}">⭐ Calificar</button>` : ""}<button class="btn lt sm" data-gen="${idx}">💬 Comentario general</button><button class="btn lt sm" data-shareent="${idx}" ${n ? "" : "disabled"}>${I.wa} Fotos a WhatsApp</button><a class="btn lt sm" href="${esc(waLink(S.resumenEntrega(e)))}" target="_blank" rel="noopener">${I.wa} Resumen</a><button class="btn lt sm" data-zipent="${idx}" ${n ? "" : "disabled"}>${I.dl} ZIP</button>${st.me.admin ? `<button class="btn danger sm" data-delent="${idx}" aria-label="Borrar entrega">${I.trash}</button>` : ""}</div>
         <span class="mu xs" style="display:block;margin-top:6px">Toca una foto para calificarla y deslizar a la siguiente. Mantenla presionada para calificar rápido.</span></section>`;
     }).join("") : `<div class="empty">No hay entregas en esta jornada.</div>`;
   }
@@ -1448,6 +1450,28 @@ function viewRegistros() {
 }
 let zipLib = null;
 function loadZip() { return zipLib || (zipLib = new Promise((res, rej) => { const s = document.createElement("script"); s.src = "https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"; s.onload = () => res(window.JSZip); s.onerror = () => { zipLib = null; rej(new Error("No se pudo cargar el compresor.")); }; document.head.appendChild(s); })); }
+/* Compartir las fotos de una entrega con el menú del teléfono (WhatsApp, etc.). Nunca incluye fotos privadas (caja). */
+async function compartirFotos(e, urls, btn) {
+  const items = S.slots(e.area, e.turno).filter((s) => !s.task.priv && e.fotos?.[s.key] && urls?.[e.fotos[s.key]]);
+  if (!items.length) return toast("No hay fotos para compartir.");
+  if (!navigator.canShare) return toast("Este teléfono no permite compartir fotos. Usa el botón ZIP.");
+  const txt = S.resumenEntrega(e), lbl = btn.innerHTML; btn.disabled = true;
+  try {
+    const files = []; const base = slug(S.TURNO_NAME[e.turno]) + "_" + slug(S.AREA_NAME[e.area]);
+    for (let i = 0; i < items.length; i++) {
+      btn.textContent = "Preparando " + (i + 1) + " de " + items.length + "…";
+      const s = items[i];
+      try { const r = await fetch(urls[e.fotos[s.key]]); if (r.ok) files.push(new File([await r.blob()], base + "_" + String(s.ti + 1).padStart(2, "0") + "_" + slug(s.task.t) + (s.multi ? "_" + (s.i + 1) : "") + ".jpg", { type: "image/jpeg" })); } catch {}
+    }
+    if (!files.length) throw new Error("No se pudieron preparar las fotos.");
+    if (!navigator.canShare({ files })) throw new Error("Este teléfono no permite compartir tantas fotos juntas. Usa el botón ZIP.");
+    try { await navigator.clipboard.writeText(txt); } catch {}
+    btn.innerHTML = lbl; btn.disabled = false;
+    toast("Elige WhatsApp y el grupo. El resumen quedó copiado: pégalo como mensaje.");
+    await navigator.share({ files, text: txt, title: S.TURNO_NAME[e.turno] + " · " + S.AREA_NAME[e.area] });
+  } catch (er) { if (er.name !== "AbortError") toast(er.message); }
+  btn.innerHTML = lbl; btn.disabled = false;
+}
 async function downloadZip(items, filename, btn) {
   if (!items.length) return toast("No hay fotos para descargar.");
   const lbl = btn.innerHTML; btn.disabled = true;
@@ -1670,6 +1694,7 @@ function wireMain(main, all) {
   }));
   $$("[data-delrut]", main).forEach((b) => (b.onclick = async (e) => { e.preventDefault(); if (!(await confirmSheet("¿Borrar este registro?", "La foto se borrará para siempre.", "Borrar", true))) return; try { await api("rutina_borrar", { id: b.dataset.delrut }); toast("Registro borrado."); refreshPanel(); } catch (er) { toast(er.message); } }));
   $$("[data-delent]", main).forEach((b) => (b.onclick = async () => { const e = st.panel.data.entregas[+b.dataset.delent]; if (!(await confirmSheet("¿Borrar esta entrega?", "Se borrarán sus " + S.countDone(e) + " fotos para siempre.", "Borrar", true))) return; try { await api("entrega_borrar", { id: e.id }); toast("Entrega borrada."); refreshPanel(); } catch (er) { toast(er.message); } }));
+  $$("[data-shareent]", main).forEach((b) => (b.onclick = () => { const D = st.panel.data; compartirFotos(D.entregas[+b.dataset.shareent], D.urls, b); }));
   $$("[data-zipent]", main).forEach((b) => (b.onclick = () => {
     const D = st.panel.data, e = D.entregas[+b.dataset.zipent], dir = e.fecha + "_" + slug(S.TURNO_NAME[e.turno]) + "_" + slug(S.AREA_NAME[e.area]) + "_" + slug(e.nombre);
     downloadZip(S.slots(e.area, e.turno).filter((s) => e.fotos[s.key] && D.urls[e.fotos[s.key]]).map((s) => ({ url: D.urls[e.fotos[s.key]], path: dir + "/" + String(s.ti + 1).padStart(2, "0") + "_" + slug(s.task.t) + (s.multi ? "_" + (s.i + 1) + "-" + slug(s.label) : "") + ".jpg" })), "checklist_" + dir + ".zip", b);
