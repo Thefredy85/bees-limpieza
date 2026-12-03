@@ -551,7 +551,7 @@ function viewRutina(all, stats) {
   if (iniHoy() === S.RUT_OFF) return h;
   h += `<div class="seg" role="tablist" style="margin-top:4px"><button role="tab" data-rv="linea" aria-selected="${st.rutView === "linea"}">Línea de tiempo</button><button role="tab" data-rv="zona" aria-selected="${st.rutView === "zona"}">Por zona</button></div>`;
   h += st.rutView === "linea" ? viewLinea(all) : viewZonas(all);
-  h += `<div class="pad" style="margin-top:16px;display:flex;gap:8px"><a class="btn lt sm" href="${esc(waLink(S.resumenRutina(today(), st.hoy.rutina, true, iniHoy())))}" target="_blank" rel="noopener">${I.wa} Resumen WhatsApp</a><button class="btn lt sm" data-copy="rutina">Copiar</button></div>`;
+  h += `<div class="pad" style="margin-top:16px;display:flex;gap:8px"><a class="btn lt sm" href="${esc(waLink(S.resumenRutina(today(), st.hoy.rutina, true, iniHoy())))}" target="_blank" rel="noopener">${I.wa} Resumen WhatsApp</a><button class="btn lt sm" data-a="sharerut">${I.wa} Fotos a WhatsApp</button><button class="btn lt sm" data-copy="rutina">Copiar</button></div>`;
   return h;
 }
 const iniHoy = () => st.hoy?.inicio?.m ?? null;
@@ -1393,7 +1393,7 @@ function viewRegistros() {
   if (P.sub === "rutina") {
     const all = S.rutAll(D.rutina, j, isToday ? S.nowMinFor(j, nowMs()) : null, ini), s = S.dayStats(all);
     h += `<div class="kpis"><div class="kpi"><b>${s.pct == null ? "—" : s.pct + "%"}</b><span>a tiempo</span></div><div class="kpi"><b style="color:var(--ok)">${s.ok}</b><span>bien</span></div><div class="kpi"><b style="color:var(--honey-d)">${s.late}</b><span>tarde</span></div><div class="kpi"><b style="color:var(--red)">${s.missed}</b><span>sin hacer</span></div></div>
-      <div class="pad" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px"><a class="btn honey sm" href="${esc(waLink(S.resumenRutina(j, D.rutina, isToday, ini)))}" target="_blank" rel="noopener">${I.wa} WhatsApp</a><button class="btn lt sm" data-copy="panel">Copiar</button><button class="btn lt sm" data-a="ziprut" ${D.rutina.length ? "" : "disabled"}>${I.dl} Fotos (ZIP)</button></div>
+      <div class="pad" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px"><a class="btn honey sm" href="${esc(waLink(S.resumenRutina(j, D.rutina, isToday, ini)))}" target="_blank" rel="noopener">${I.wa} Resumen</a><button class="btn lt sm" data-a="sharerutp" ${D.rutina.length ? "" : "disabled"}>${I.wa} Fotos a WhatsApp</button><button class="btn lt sm" data-copy="panel">Copiar</button><button class="btn lt sm" data-a="ziprut" ${D.rutina.length ? "" : "disabled"}>${I.dl} Fotos (ZIP)</button></div>
       <div class="chips">${[["todas", "Todas"], ...S.ZONAS.map((z) => [z.id, z.n])].map(([id, n]) => `<button class="chip" data-zf="${id}" aria-pressed="${P.zone === id}">${n}</button>`).join("")}</div>`;
     const now = isToday ? S.nowMinFor(j, nowMs()) : null, evts = [];
     all.forEach((a) => {
@@ -1450,28 +1450,39 @@ function viewRegistros() {
 }
 let zipLib = null;
 function loadZip() { return zipLib || (zipLib = new Promise((res, rej) => { const s = document.createElement("script"); s.src = "https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"; s.onload = () => res(window.JSZip); s.onerror = () => { zipLib = null; rej(new Error("No se pudo cargar el compresor.")); }; document.head.appendChild(s); })); }
-/* Compartir las fotos de una entrega con el menú del teléfono (WhatsApp, etc.). Nunca incluye fotos privadas (caja). */
-/* Compartir las fotos de una entrega con el menú del teléfono (WhatsApp, etc.). Nunca incluye fotos privadas (caja).
-   Paso 1: se descargan las fotos. Paso 2: un botón abre Compartir (el navegador exige que sea justo al tocar). */
-async function compartirFotos(e, urls, btn) {
-  const items = S.slots(e.area, e.turno).filter((s) => !s.task.priv && e.fotos?.[s.key] && urls?.[e.fotos[s.key]]);
+/* Le pone abajo a la foto una franja con el nombre de la tarea, para que en WhatsApp se sepa qué es cada una. */
+async function fotoConNombre(blob, linea1, linea2) {
+  try {
+    const bmp = await createImageBitmap(blob), W = bmp.width, H = bmp.height, f = Math.max(18, Math.round(W / 26));
+    const c = document.createElement("canvas"); c.width = W; c.height = H; const x = c.getContext("2d");
+    x.drawImage(bmp, 0, 0);
+    const band = Math.round(f * (linea2 ? 2.9 : 1.8));
+    x.fillStyle = "rgba(0,0,0,.62)"; x.fillRect(0, H - band, W, band);
+    x.fillStyle = "#fff"; x.textBaseline = "middle"; x.font = "bold " + f + "px system-ui, sans-serif";
+    const fit = (t, px) => { let u = String(t); while (u.length > 3 && x.measureText(u).width > W - px * 2) u = u.slice(0, -2); return u === String(t) ? u : u + "…"; };
+    x.fillText(fit(linea1, f), f, H - band + f * 0.95);
+    if (linea2) { x.font = Math.round(f * 0.78) + "px system-ui, sans-serif"; x.fillStyle = "#f5c542"; x.fillText(fit(linea2, f), f, H - band + f * 2.05); }
+    return await new Promise((r) => c.toBlob((b) => r(b || blob), "image/jpeg", 0.85));
+  } catch { return blob; }
+}
+/* Descarga las fotos, les pone nombre y abre la hoja para compartir (en tandas de 10: límite de Chrome).
+   items: [{ url, t: nombre de la tarea, sub: detalle, file: nombre del archivo }] */
+async function compartirItems(items, txt, titulo, btn) {
   if (!items.length) return toast("No hay fotos para compartir.");
   if (!navigator.canShare) return toast("Este teléfono no permite compartir fotos. Usa el botón ZIP.");
-  const txt = S.resumenEntrega(e), lbl = btn.innerHTML; btn.disabled = true;
-  const files = [], base = slug(S.TURNO_NAME[e.turno]) + "_" + slug(S.AREA_NAME[e.area]);
+  const lbl = btn.innerHTML; btn.disabled = true; const files = [];
   try {
     for (let i = 0; i < items.length; i++) {
       btn.textContent = "Preparando " + (i + 1) + " de " + items.length + "…";
-      const s = items[i];
-      try { const r = await fetch(urls[e.fotos[s.key]]); if (r.ok) files.push(new File([await r.blob()], base + "_" + String(s.ti + 1).padStart(2, "0") + "_" + slug(s.task.t) + (s.multi ? "_" + (s.i + 1) : "") + ".jpg", { type: "image/jpeg" })); } catch {}
+      const it = items[i];
+      try { const r = await fetch(it.url); if (r.ok) files.push(new File([await fotoConNombre(await r.blob(), it.t, it.sub)], it.file + ".jpg", { type: "image/jpeg" })); } catch {}
     }
   } finally { btn.innerHTML = lbl; btn.disabled = false; }
   if (!files.length) return toast("No se pudieron preparar las fotos.");
-  // Chrome solo deja compartir 10 fotos por vez: se arman tandas de 10, cada una con su botón.
   const tandas = []; for (let i = 0; i < files.length; i += 10) tandas.push(files.slice(i, i + 10));
   if (!navigator.canShare({ files: tandas[0] })) return toast("Este teléfono no permite compartir fotos. Usa el botón ZIP.");
   const hechas = new Set();
-  sheet(`<h2>${I.wa} Fotos listas</h2><span class="mu sm">${files.length} fotos de ${esc(S.TURNO_NAME[e.turno])} · ${esc(S.AREA_NAME[e.area])}.${tandas.length > 1 ? " WhatsApp acepta 10 por vez: toca cada botón en orden y elige el mismo grupo." : " Toca el botón y elige WhatsApp y el grupo."} El resumen se copia solo: pégalo como mensaje.</span>
+  sheet(`<h2>${I.wa} Fotos listas</h2><span class="mu sm">${files.length} fotos · ${esc(titulo)}. Cada foto lleva el nombre de su tarea.${tandas.length > 1 ? " WhatsApp acepta 10 por vez: toca cada botón en orden y elige el mismo grupo." : " Toca el botón y elige WhatsApp y el grupo."} El resumen se copia solo: pégalo como mensaje.</span>
     ${tandas.map((t, i) => `<button class="btn ${i ? "lt" : "honey"} block" data-tanda="${i}">${I.wa} ${tandas.length > 1 ? "Fotos " + (i * 10 + 1) + " a " + (i * 10 + t.length) : "Compartir " + t.length + " fotos"}</button>`).join("")}
     <button class="btn lt block" data-a="no">Cerrar</button>`, (sh, close) => {
     $("[data-a=no]", sh).onclick = close;
@@ -1487,6 +1498,21 @@ async function compartirFotos(e, urls, btn) {
       }).catch((er) => { if (er.name !== "AbortError") toast(er.name === "NotAllowedError" ? "El teléfono no dejó compartir estas fotos. Usa el botón ZIP." : er.message); });
     }));
   });
+}
+/* Fotos de una entrega. Nunca incluye fotos privadas (caja). */
+function compartirFotos(e, urls, btn) {
+  const base = slug(S.TURNO_NAME[e.turno]) + "_" + slug(S.AREA_NAME[e.area]);
+  const items = S.slots(e.area, e.turno).filter((s) => !s.task.priv && e.fotos?.[s.key] && urls?.[e.fotos[s.key]]).map((s) => ({
+    url: urls[e.fotos[s.key]], t: (s.ti + 1) + ". " + s.task.t + (s.multi ? " · " + s.label : ""), sub: S.TURNO_NAME[e.turno] + " · " + S.AREA_NAME[e.area] + " · " + e.fecha,
+    file: base + "_" + String(s.ti + 1).padStart(2, "0") + "_" + slug(s.task.t) + (s.multi ? "_" + (s.i + 1) : "") }));
+  return compartirItems(items, S.resumenEntrega(e), S.TURNO_NAME[e.turno] + " · " + S.AREA_NAME[e.area], btn);
+}
+/* Fotos de la rutina del día, en orden de tarea y hora. */
+function compartirRutina(fecha, rutina, urls, txt, btn) {
+  const g = S.rutByTask(rutina || []), items = [];
+  S.RUTINA.forEach((r, i) => g[r.id].forEach((d) => { if (urls?.[d.foto]) items.push({ url: urls[d.foto], t: r.t, sub: S.horaIso(d.at) + " · " + (d.nombre || "") + " · " + fecha,
+    file: "rutina_" + String(i + 1).padStart(2, "0") + "_" + slug(r.t) + "_" + S.horaIso(d.at).replace(/[^0-9a-z]/gi, "") }); }));
+  return compartirItems(items, txt, "Rutina de limpieza · " + fecha, btn);
 }
 async function downloadZip(items, filename, btn) {
   if (!items.length) return toast("No hay fotos para descargar.");
@@ -1650,6 +1676,7 @@ function wireMain(main, all) {
   $$("[data-view]", main).forEach((b) => (b.onclick = () => viewEntregaPhoto(b.dataset.view)));
   if (st.tab === "entregas" && st.ent) stickyEntrega();
   $$("[data-lb]", main).forEach((b) => (b.onclick = () => lightbox(b.dataset.lb, b.dataset.cap)));
+  $("[data-a=sharerut]", main) && ($("[data-a=sharerut]", main).onclick = (ev) => compartirRutina(today(), st.hoy.rutina, st.hoy.urls, S.resumenRutina(today(), st.hoy.rutina, true, iniHoy()), ev.currentTarget));
   $$("[data-copy]", main).forEach((b) => (b.onclick = () => copy(b.dataset.copy === "rutina" ? S.resumenRutina(today(), st.hoy.rutina, true, iniHoy()) : S.resumenRutina(st.panel.data.fecha, st.panel.data.rutina, st.panel.data.fecha === st.panel.data.hoy, st.panel.data.inicio?.m ?? null))));
   // Registros
   $$("[data-day]", main).forEach((b) => (b.onclick = () => { st.panel.fecha = b.dataset.day; st.panel.data = { ...st.panel.data, fecha: b.dataset.day }; refreshPanel(); if (st.panel.sub === "pedidos") { st.panel.ped = null; refreshPedDia(); } }));
@@ -1715,6 +1742,7 @@ function wireMain(main, all) {
     const D = st.panel.data, e = D.entregas[+b.dataset.zipent], dir = e.fecha + "_" + slug(S.TURNO_NAME[e.turno]) + "_" + slug(S.AREA_NAME[e.area]) + "_" + slug(e.nombre);
     downloadZip(S.slots(e.area, e.turno).filter((s) => e.fotos[s.key] && D.urls[e.fotos[s.key]]).map((s) => ({ url: D.urls[e.fotos[s.key]], path: dir + "/" + String(s.ti + 1).padStart(2, "0") + "_" + slug(s.task.t) + (s.multi ? "_" + (s.i + 1) + "-" + slug(s.label) : "") + ".jpg" })), "checklist_" + dir + ".zip", b);
   }));
+  $("[data-a=sharerutp]", main) && ($("[data-a=sharerutp]", main).onclick = (ev) => { const D = st.panel.data; compartirRutina(D.fecha, D.rutina, D.urls, S.resumenRutina(D.fecha, D.rutina, D.fecha === D.hoy, D.inicio?.m ?? null), ev.currentTarget); });
   $("[data-a=ziprut]", main) && ($("[data-a=ziprut]", main).onclick = (ev) => {
     const D = st.panel.data, g = S.rutByTask(D.rutina), items = [];
     S.RUTINA.forEach((r, i) => g[r.id].forEach((d) => { if (D.urls[d.foto]) items.push({ url: D.urls[d.foto], path: "rutina_" + D.fecha + "/" + String(i + 1).padStart(2, "0") + "_" + slug(r.t) + "/" + S.horaIso(d.at).replace(/[^0-9a-z]/gi, "") + "_" + slug(d.nombre) + ".jpg" }); }));
@@ -1740,7 +1768,7 @@ setInterval(() => { if (st.token && !document.hidden) refreshAnimo(); }, 5 * 60e
 setInterval(() => { if (!st.token || document.hidden || $(".cam") || $(".sheet-bg") || typing()) return; if (st.tab === "pedidos") refreshPed(true); else if (st.tab === "registros" && st.panel.sub === "pedidos") refreshPedDia(true); }, 30000);
 setInterval(() => { if (st.token && !document.hidden && st.tab !== "pedidos" && !$(".cam") && pedOn()) refreshPed(true); }, 60000);
 /* Se actualiza sola: revisa si hay versión nueva al volver a la app y cada 5 min. */
-const APP_V = "11";
+const APP_V = "12";
 let nuevaV = false;
 async function checarVersion() {
   try { const r = await fetch("/version.json?t=" + Date.now(), { cache: "no-store" }); if (!r.ok) return; const v = (await r.json()).v; if (v && v !== APP_V) nuevaV = true; } catch { return; }
