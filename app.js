@@ -1467,16 +1467,25 @@ async function compartirFotos(e, urls, btn) {
     }
   } finally { btn.innerHTML = lbl; btn.disabled = false; }
   if (!files.length) return toast("No se pudieron preparar las fotos.");
-  if (!navigator.canShare({ files })) return toast("Este teléfono no permite compartir tantas fotos juntas. Usa el botón ZIP.");
-  sheet(`<h2>${I.wa} Fotos listas</h2><span class="mu sm">${files.length} fotos de ${esc(S.TURNO_NAME[e.turno])} · ${esc(S.AREA_NAME[e.area])}. Toca el botón, elige WhatsApp y el grupo. El resumen se copia solo: pégalo como mensaje.</span>
-    <button class="btn honey block" data-a="go">${I.wa} Compartir ${files.length} fotos</button><button class="btn lt block" data-a="no">Cancelar</button>`, (sh, close) => {
+  // Chrome solo deja compartir 10 fotos por vez: se arman tandas de 10, cada una con su botón.
+  const tandas = []; for (let i = 0; i < files.length; i += 10) tandas.push(files.slice(i, i + 10));
+  if (!navigator.canShare({ files: tandas[0] })) return toast("Este teléfono no permite compartir fotos. Usa el botón ZIP.");
+  const hechas = new Set();
+  sheet(`<h2>${I.wa} Fotos listas</h2><span class="mu sm">${files.length} fotos de ${esc(S.TURNO_NAME[e.turno])} · ${esc(S.AREA_NAME[e.area])}.${tandas.length > 1 ? " WhatsApp acepta 10 por vez: toca cada botón en orden y elige el mismo grupo." : " Toca el botón y elige WhatsApp y el grupo."} El resumen se copia solo: pégalo como mensaje.</span>
+    ${tandas.map((t, i) => `<button class="btn ${i ? "lt" : "honey"} block" data-tanda="${i}">${I.wa} ${tandas.length > 1 ? "Fotos " + (i * 10 + 1) + " a " + (i * 10 + t.length) : "Compartir " + t.length + " fotos"}</button>`).join("")}
+    <button class="btn lt block" data-a="no">Cerrar</button>`, (sh, close) => {
     $("[data-a=no]", sh).onclick = close;
-    $("[data-a=go]", sh).onclick = () => {
+    $$("[data-tanda]", sh).forEach((b) => (b.onclick = () => {
+      const i = +b.dataset.tanda;
       // share() va primero, sin esperar nada antes, para no perder el permiso del toque.
-      const p = navigator.share({ files, text: txt, title: S.TURNO_NAME[e.turno] + " · " + S.AREA_NAME[e.area] });
-      navigator.clipboard?.writeText(txt).catch(() => {});
-      p.then(close).catch((er) => { if (er.name !== "AbortError") toast(er.name === "NotAllowedError" ? "El teléfono no dejó compartir. Toca el botón otra vez." : er.message); });
-    };
+      const p = navigator.share(i === 0 ? { files: tandas[i], text: txt } : { files: tandas[i] });
+      if (i === 0) navigator.clipboard?.writeText(txt).catch(() => {});
+      p.then(() => {
+        hechas.add(i); b.classList.remove("honey"); b.classList.add("lt"); b.innerHTML = "✅ " + b.textContent.trim() + " enviadas";
+        const sig = $(`[data-tanda="${i + 1}"]`, sh); if (sig) { sig.classList.remove("lt"); sig.classList.add("honey"); }
+        if (hechas.size === tandas.length) { toast("Listo, se compartieron las " + files.length + " fotos."); close(); }
+      }).catch((er) => { if (er.name !== "AbortError") toast(er.name === "NotAllowedError" ? "El teléfono no dejó compartir estas fotos. Usa el botón ZIP." : er.message); });
+    }));
   });
 }
 async function downloadZip(items, filename, btn) {
@@ -1731,7 +1740,7 @@ setInterval(() => { if (st.token && !document.hidden) refreshAnimo(); }, 5 * 60e
 setInterval(() => { if (!st.token || document.hidden || $(".cam") || $(".sheet-bg") || typing()) return; if (st.tab === "pedidos") refreshPed(true); else if (st.tab === "registros" && st.panel.sub === "pedidos") refreshPedDia(true); }, 30000);
 setInterval(() => { if (st.token && !document.hidden && st.tab !== "pedidos" && !$(".cam") && pedOn()) refreshPed(true); }, 60000);
 /* Se actualiza sola: revisa si hay versión nueva al volver a la app y cada 5 min. */
-const APP_V = "10";
+const APP_V = "11";
 let nuevaV = false;
 async function checarVersion() {
   try { const r = await fetch("/version.json?t=" + Date.now(), { cache: "no-store" }); if (!r.ok) return; const v = (await r.json()).v; if (v && v !== APP_V) nuevaV = true; } catch { return; }
