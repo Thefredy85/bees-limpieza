@@ -1451,26 +1451,33 @@ function viewRegistros() {
 let zipLib = null;
 function loadZip() { return zipLib || (zipLib = new Promise((res, rej) => { const s = document.createElement("script"); s.src = "https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"; s.onload = () => res(window.JSZip); s.onerror = () => { zipLib = null; rej(new Error("No se pudo cargar el compresor.")); }; document.head.appendChild(s); })); }
 /* Compartir las fotos de una entrega con el menú del teléfono (WhatsApp, etc.). Nunca incluye fotos privadas (caja). */
+/* Compartir las fotos de una entrega con el menú del teléfono (WhatsApp, etc.). Nunca incluye fotos privadas (caja).
+   Paso 1: se descargan las fotos. Paso 2: un botón abre Compartir (el navegador exige que sea justo al tocar). */
 async function compartirFotos(e, urls, btn) {
   const items = S.slots(e.area, e.turno).filter((s) => !s.task.priv && e.fotos?.[s.key] && urls?.[e.fotos[s.key]]);
   if (!items.length) return toast("No hay fotos para compartir.");
   if (!navigator.canShare) return toast("Este teléfono no permite compartir fotos. Usa el botón ZIP.");
   const txt = S.resumenEntrega(e), lbl = btn.innerHTML; btn.disabled = true;
+  const files = [], base = slug(S.TURNO_NAME[e.turno]) + "_" + slug(S.AREA_NAME[e.area]);
   try {
-    const files = []; const base = slug(S.TURNO_NAME[e.turno]) + "_" + slug(S.AREA_NAME[e.area]);
     for (let i = 0; i < items.length; i++) {
       btn.textContent = "Preparando " + (i + 1) + " de " + items.length + "…";
       const s = items[i];
       try { const r = await fetch(urls[e.fotos[s.key]]); if (r.ok) files.push(new File([await r.blob()], base + "_" + String(s.ti + 1).padStart(2, "0") + "_" + slug(s.task.t) + (s.multi ? "_" + (s.i + 1) : "") + ".jpg", { type: "image/jpeg" })); } catch {}
     }
-    if (!files.length) throw new Error("No se pudieron preparar las fotos.");
-    if (!navigator.canShare({ files })) throw new Error("Este teléfono no permite compartir tantas fotos juntas. Usa el botón ZIP.");
-    try { await navigator.clipboard.writeText(txt); } catch {}
-    btn.innerHTML = lbl; btn.disabled = false;
-    toast("Elige WhatsApp y el grupo. El resumen quedó copiado: pégalo como mensaje.");
-    await navigator.share({ files, text: txt, title: S.TURNO_NAME[e.turno] + " · " + S.AREA_NAME[e.area] });
-  } catch (er) { if (er.name !== "AbortError") toast(er.message); }
-  btn.innerHTML = lbl; btn.disabled = false;
+  } finally { btn.innerHTML = lbl; btn.disabled = false; }
+  if (!files.length) return toast("No se pudieron preparar las fotos.");
+  if (!navigator.canShare({ files })) return toast("Este teléfono no permite compartir tantas fotos juntas. Usa el botón ZIP.");
+  sheet(`<h2>${I.wa} Fotos listas</h2><span class="mu sm">${files.length} fotos de ${esc(S.TURNO_NAME[e.turno])} · ${esc(S.AREA_NAME[e.area])}. Toca el botón, elige WhatsApp y el grupo. El resumen se copia solo: pégalo como mensaje.</span>
+    <button class="btn honey block" data-a="go">${I.wa} Compartir ${files.length} fotos</button><button class="btn lt block" data-a="no">Cancelar</button>`, (sh, close) => {
+    $("[data-a=no]", sh).onclick = close;
+    $("[data-a=go]", sh).onclick = () => {
+      // share() va primero, sin esperar nada antes, para no perder el permiso del toque.
+      const p = navigator.share({ files, text: txt, title: S.TURNO_NAME[e.turno] + " · " + S.AREA_NAME[e.area] });
+      navigator.clipboard?.writeText(txt).catch(() => {});
+      p.then(close).catch((er) => { if (er.name !== "AbortError") toast(er.name === "NotAllowedError" ? "El teléfono no dejó compartir. Toca el botón otra vez." : er.message); });
+    };
+  });
 }
 async function downloadZip(items, filename, btn) {
   if (!items.length) return toast("No hay fotos para descargar.");
@@ -1723,6 +1730,19 @@ setInterval(() => { if (st.token && !document.hidden) refreshAnimo(); }, 5 * 60e
 // Pedidos por fotografiar: cada 30 s en su pestaña, cada minuto para el contador
 setInterval(() => { if (!st.token || document.hidden || $(".cam") || $(".sheet-bg") || typing()) return; if (st.tab === "pedidos") refreshPed(true); else if (st.tab === "registros" && st.panel.sub === "pedidos") refreshPedDia(true); }, 30000);
 setInterval(() => { if (st.token && !document.hidden && st.tab !== "pedidos" && !$(".cam") && pedOn()) refreshPed(true); }, 60000);
+/* Se actualiza sola: revisa si hay versión nueva al volver a la app y cada 5 min. */
+const APP_V = "10";
+let nuevaV = false;
+async function checarVersion() {
+  try { const r = await fetch("/version.json?t=" + Date.now(), { cache: "no-store" }); if (!r.ok) return; const v = (await r.json()).v; if (v && v !== APP_V) nuevaV = true; } catch { return; }
+  if (!nuevaV) return;
+  if (document.hidden) return;
+  // Solo se recarga sola si nadie está a media foto o en una entrega abierta; si no, aparece el botón.
+  if (!st.ent && !$(".sheet-bg") && !$(".cam") && !Object.keys(st.busy || {}).length) return location.reload();
+  if (!$("#upd")) { const d = document.createElement("button"); d.id = "upd"; d.className = "btn honey sm"; d.style.cssText = "position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:9999"; d.textContent = "🔄 Hay una versión nueva · Actualizar"; d.onclick = () => location.reload(); document.body.appendChild(d); }
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) setTimeout(checarVersion, 1500); });
+setInterval(checarVersion, 5 * 60 * 1000); setTimeout(checarVersion, 4000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden && st.token) { if (st.tab === "registros") refreshPanel(true); else refreshHoy(true); if (st.tab === "panel") refreshTablero(true); } });
 
 (async function boot() {
