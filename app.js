@@ -128,12 +128,26 @@ function confetti(n = 46) {
   for (let i = 0; i < n; i++) { const p = document.createElement("i"); p.style.cssText = `left:${Math.random() * 100}%;background:${col[i % col.length]};animation-delay:${Math.random() * 0.35}s;animation-duration:${1.6 + Math.random() * 1.2}s;transform:rotate(${Math.random() * 360}deg);width:${6 + Math.random() * 6}px;height:${8 + Math.random() * 8}px`; box.appendChild(p); }
   document.body.appendChild(box); setTimeout(() => box.remove(), 3200);
 }
-function doneOverlay(title, line1, line2, big) {
+function doneOverlay(title, line1, line2, big, share) {
   confetti(big ? 90 : 46);
   const d = document.createElement("div"); d.className = "done-ov";
-  d.innerHTML = `<div class="box"><div class="ckc">${I.check}</div><b style="font:800 20px/1.2 var(--fb)">${esc(title)}</b><span>${esc(line1)}</span>${line2 ? `<span class="mu sm">${esc(line2)}</span>` : ""}</div>`;
+  d.innerHTML = `<div class="box"><div class="ckc">${I.check}</div><b style="font:800 20px/1.2 var(--fb)">${esc(title)}</b><span>${esc(line1)}</span>${line2 ? `<span class="mu sm">${esc(line2)}</span>` : ""}${share ? `<button class="btn honey sm" data-a="share" style="margin-top:8px">${I.wa} Compartir al grupo</button>` : ""}</div>`;
   d.onclick = () => d.remove(); document.body.appendChild(d);
-  setTimeout(() => d.remove(), 2600);
+  if (share) $("[data-a=share]", d).onclick = (ev) => { ev.stopPropagation(); share(); d.remove(); };
+  setTimeout(() => d.remove(), share ? 8000 : 2600);
+}
+/* Una sola foto: se prepara (con el nombre de la tarea) apenas se abre, y el botón la comparte al tocar. */
+function prepararUna(getBlob, t, sub, file) {
+  let f = null;
+  const listo = (async () => { try { const b = await getBlob(); if (b) f = new File([await fotoConNombre(b, t, sub)], file + ".jpg", { type: "image/jpeg" }); } catch {} return f; })();
+  return () => {
+    if (!navigator.canShare) return toast("Este teléfono no permite compartir fotos.");
+    const go = (x) => {
+      if (!x) return toast("No se pudo preparar la foto.");
+      navigator.share({ files: [x], text: t + " · " + sub }).catch((er) => { if (er.name !== "AbortError") toast(er.name === "NotAllowedError" ? "El teléfono no dejó compartir. Toca el botón otra vez." : er.message); });
+    };
+    if (f) go(f); else { toast("Preparando la foto…"); listo.then(go); }
+  };
 }
 
 /* ---------------- Calificaciones ---------------- */
@@ -598,6 +612,17 @@ function startRutina(a, directo) {
       $("[data-a=no]", s).onclick = close;
     });
   }
+  // Colaborador: si ya tomó foto de esta tarea hoy, puede tomar otra o compartir la suya al grupo.
+  const mia = !st.me.jefe && !directo && [...a.docs].reverse().find((d) => !d.anulado && d.emp_id === st.me.emp?.id && st.hoy?.urls?.[d.foto]);
+  if (mia) {
+    const u = st.hoy.urls[mia.foto];
+    return sheet(`<h2>${esc(a.r.t)}</h2><span class="mu sm">${esc(a.text)} · tu última foto fue a las ${S.horaIso(mia.at)}</span>
+      <button class="btn honey block" data-a="foto">${I.cam} Tomar foto</button><button class="btn lt block" data-a="wa">${I.wa} Compartir mi foto al grupo</button><button class="btn lt block" data-a="no">Cancelar</button>`, (s, close) => {
+      $("[data-a=foto]", s).onclick = () => { close(); startRutina(a, true); };
+      $("[data-a=wa]", s).onclick = prepararUna(async () => { const r = await fetch(u); return r.ok ? r.blob() : null; }, a.r.t, S.horaIso(mia.at) + " · " + mia.nombre + " · " + today(), "rutina_" + slug(a.r.t) + "_" + S.horaIso(mia.at).replace(/[^0-9a-z]/gi, ""));
+      $("[data-a=no]", s).onclick = close;
+    });
+  }
   const r = a.r;
   if (a.noIni) return toast(st.me.jefe ? "La rutina aún no inicia. Iníciala con el botón de arriba." : "La rutina aún no inicia. Avísale a tu supervisor si ya hay que empezar.", 4500);
   if (a.rep) {
@@ -611,8 +636,10 @@ function startRutina(a, directo) {
     try {
       const res = await api("rutina_registrar", { task_id: r.id, data: await blobToB64(blob) });
       $("#toast").hidden = true; vibrate([40, 30, 80]);
-      if (res.repeticion) doneOverlay("¡Repetición lista!", r.t + " · ya le avisamos a tu supervisor", "Cuenta como tarde, pero quedó corregida.");
-      else doneOverlay("¡Listo, " + (st.me.emp?.nombre || "") + "!", r.t + " · " + res.estado, res.siguiente ? "Siguiente: " + res.siguiente : "");
+      const ahora = new Date(nowMs()).toISOString(), quien = st.me.emp?.nombre || st.me.nombre || "";
+      const share = prepararUna(async () => blob, r.t, S.horaIso(ahora) + " · " + quien + " · " + today(), "rutina_" + slug(r.t) + "_" + S.horaIso(ahora).replace(/[^0-9a-z]/gi, ""));
+      if (res.repeticion) doneOverlay("¡Repetición lista!", r.t + " · ya le avisamos a tu supervisor", "Cuenta como tarde, pero quedó corregida.", false, share);
+      else doneOverlay("¡Listo, " + (st.me.emp?.nombre || "") + "!", r.t + " · " + res.estado, res.siguiente ? "Siguiente: " + res.siguiente : "", false, share);
       refreshHoy(true);
     } catch (e) { toast(e.message, 5000); }
   } });
@@ -789,8 +816,10 @@ function verRegistro(d) {
     <div data-vr>${rateBtns(d.nota, "vn")}</div>
     <textarea id="vc" maxlength="300" placeholder="Comentario (opcional)">${esc(d.coment || "")}</textarea>
     <div style="display:flex;gap:8px"><button class="btn lt" style="flex:1" data-a="vc">Guardar comentario</button>${puedeRep ? `<button class="btn danger" data-a="vrep">🔁 Corregir</button>` : ""}${st.me.admin ? `<button class="btn danger" data-a="vdel" aria-label="Borrar registro">${I.trash}</button>` : ""}</div>
+    ${url ? `<button class="btn lt block" data-a="vwa">${I.wa} Compartir a WhatsApp</button>` : ""}
     <button class="btn lt block" data-a="no">Cerrar</button>`, (s, close) => {
     $("[data-a=no]", s).onclick = close;
+    if (url) $("[data-a=vwa]", s).onclick = prepararUna(async () => { const r = await fetch(url); return r.ok ? r.blob() : null; }, t?.t || "Rutina", S.horaIso(d.at) + " · " + d.nombre + " · " + d.fecha, "rutina_" + slug(t?.t || "foto") + "_" + S.horaIso(d.at).replace(/[^0-9a-z]/gi, ""));
     $$("[data-vn]", s).forEach((b) => (b.onclick = async () => { const r = await rateRutina(d.id, +b.dataset.vn, $("#vc", s).value || undefined); if (r) { vibrate(20); close(); } }));
     $("[data-a=vc]", s).onclick = async () => { const r = await rateRutina(d.id, undefined, $("#vc", s).value); if (r) close(); };
     $("[data-a=vrep]", s) && ($("[data-a=vrep]", s).onclick = () => { close(); repetirRutinaSheet(d); });
@@ -1768,7 +1797,7 @@ setInterval(() => { if (st.token && !document.hidden) refreshAnimo(); }, 5 * 60e
 setInterval(() => { if (!st.token || document.hidden || $(".cam") || $(".sheet-bg") || typing()) return; if (st.tab === "pedidos") refreshPed(true); else if (st.tab === "registros" && st.panel.sub === "pedidos") refreshPedDia(true); }, 30000);
 setInterval(() => { if (st.token && !document.hidden && st.tab !== "pedidos" && !$(".cam") && pedOn()) refreshPed(true); }, 60000);
 /* Se actualiza sola: revisa si hay versión nueva al volver a la app y cada 5 min. */
-const APP_V = "12";
+const APP_V = "13";
 let nuevaV = false;
 async function checarVersion() {
   try { const r = await fetch("/version.json?t=" + Date.now(), { cache: "no-store" }); if (!r.ok) return; const v = (await r.json()).v; if (v && v !== APP_V) nuevaV = true; } catch { return; }
